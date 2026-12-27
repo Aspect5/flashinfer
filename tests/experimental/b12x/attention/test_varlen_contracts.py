@@ -1097,8 +1097,10 @@ def test_run_out_fake_enforces_contracts_and_supports_symint(monkeypatch):
         pool = torch.empty(
             scratch_bytes + out_bytes, dtype=torch.uint8, device="cuda:0"
         )
-        pool_scratch = pool[:scratch_bytes]
-        pool_out = pool[scratch_bytes:].view(torch.bfloat16).view_as(out)
+        pool_scratch = pool.narrow(0, 0, scratch_bytes)
+        pool_out = (
+            pool.narrow(0, scratch_bytes, out_bytes).view(torch.bfloat16).view_as(out)
+        )
         varlen_api._run_out_fake(
             q,
             k,
@@ -1118,7 +1120,7 @@ def test_run_out_fake_enforces_contracts_and_supports_symint(monkeypatch):
             plan_obj.handle,
         )
         # Overlapping slices from one pooled FakeTensor allocation fail.
-        overlap_out = pool[:out_bytes].view(torch.bfloat16).view_as(out)
+        overlap_out = pool.narrow(0, 0, out_bytes).view(torch.bfloat16).view_as(out)
         with pytest.raises(ValueError, match="overlap"):
             varlen_api._run_out_fake(
                 q,
