@@ -583,9 +583,10 @@ def validate_fake_plan_handle(
 ) -> Plan | None:
     """Resolve and validate a concrete ``Plan`` handle inside ``register_fake``.
 
-    Returns ``None`` for symbolic handles (e.g., ``torch.SymInt``) so fake
-    tracing avoids concretizing unbacked symbols. Rejects ``bool`` handles and
-    verifies component ownership and liveness for concrete integer handles.
+    Delegates to :func:`b12x.preparation._tracing.resolve_fake_plan_handle` so
+    symbolic handles (e.g., ``torch.SymInt``) return ``None`` without
+    concretizing unbacked symbols, while rejecting ``bool`` and non-integer
+    handles and verifying component ownership and liveness for concrete handles.
     """
     from ._tracing import resolve_fake_plan_handle
 
