@@ -17,8 +17,8 @@ from b12x._lib.intrinsics.memory import (
     elem_offset_3d_i64,
     elem_offset_4d_i64,
     get_ptr_as_int64,
+    ld_global_cs_v4_u32,
     ld_global_f32,
-    ld_global_v4_u32,
     shared_ptr_to_u32,
 )
 from b12x._lib.intrinsics.atomics import ld_shared_f32, st_shared_f32, store_v4_bf16x2
@@ -502,7 +502,7 @@ def _merge_accumulate_pass(
                         tmp_output,
                         elem_offset_4d_i64(tmp_output, q_idx, head_idx, slot, dim0),
                     )
-                    x0, x1, x2, x3 = ld_global_v4_u32(src)
+                    x0, x1, x2, x3 = ld_global_cs_v4_u32(src)
                     i = 0
                     for x in (x0, x1, x2, x3):
                         acc[i] = acc[i] + w * _u32_to_f32(x << Uint32(16))
@@ -642,7 +642,7 @@ def _merge_split_partials(
                         tmp_output,
                         elem_offset_4d_i64(tmp_output, q_idx, head_idx, slot, dim0),
                     )
-                    x0, x1, x2, x3 = ld_global_v4_u32(src)
+                    x0, x1, x2, x3 = ld_global_cs_v4_u32(src)
                     i = 0
                     for x in (x0, x1, x2, x3):
                         acc[i] = acc[i] + w * _u32_to_f32(x << Uint32(16))
@@ -861,8 +861,8 @@ def _merge_split_partials_reg_direct(
                                 tmp_output, q_idx, head_idx, Int32(s), dim1
                             ),
                         )
-                        x0, x1, x2, x3 = ld_global_v4_u32(src0)
-                        y0, y1, y2, y3 = ld_global_v4_u32(src1)
+                        x0, x1, x2, x3 = ld_global_cs_v4_u32(src0)
+                        y0, y1, y2, y3 = ld_global_cs_v4_u32(src1)
                         i = 0
                         for x in (x0, x1, x2, x3):
                             acc0[i] = acc0[i] + ws * _u32_to_f32(x << Uint32(16))
@@ -1020,7 +1020,7 @@ def _merge_split_partials_reg_direct_split_d(
                                 tmp_output, q_idx, head_idx, Int32(s), dim0
                             ),
                         )
-                        x0, x1, x2, x3 = ld_global_v4_u32(src)
+                        x0, x1, x2, x3 = ld_global_cs_v4_u32(src)
                         i = 0
                         for x in (x0, x1, x2, x3):
                             acc[i] = acc[i] + ws * _u32_to_f32(x << Uint32(16))
@@ -1147,7 +1147,7 @@ def _merge_split_partials_reg_direct_c1_fast(
                                     tmp_output, q_idx, head_idx, slot, dim0
                                 ),
                             )
-                            x0, x1, x2, x3 = ld_global_v4_u32(src)
+                            x0, x1, x2, x3 = ld_global_cs_v4_u32(src)
                             i = 0
                             for x in (x0, x1, x2, x3):
                                 acc[i] = acc[i] + ws * _u32_to_f32(x << Uint32(16))
@@ -1178,7 +1178,7 @@ def _merge_split_partials_reg_direct_c1_fast(
                                     tmp_output, q_idx, head_idx, slot, dim0
                                 ),
                             )
-                            x0, x1, x2, x3 = ld_global_v4_u32(src)
+                            x0, x1, x2, x3 = ld_global_cs_v4_u32(src)
                             i = 0
                             for x in (x0, x1, x2, x3):
                                 acc[i] = acc[i] + ws * _u32_to_f32(x << Uint32(16))
@@ -1839,7 +1839,7 @@ def _sparse_mla_split_decode_merge_flat_launch(
         )
         merge_spec = KernelCompileSpec.from_key(
             "attention.mla.merge",
-            14,
+            15,
             merge_cache_key,
             labels=(
                 "tmp_output",
@@ -1913,7 +1913,7 @@ def _sparse_mla_split_decode_merge_flat_launch(
     )
     merge_spec = KernelCompileSpec.from_key(
         "attention.mla.sink_merge",
-        14,
+        15,
         merge_cache_key,
         labels=(
             "tmp_output",
