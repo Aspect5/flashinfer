@@ -841,20 +841,28 @@ class PCIeDCPKVGather(_IPCChannel):
         return self._layout.slab_bytes
 
     def _free_ipc_exports(self) -> None:
-        self._prepared_launchers.clear()
-        self._prepared_dedup_launchers.clear()
+        prepared_launchers = getattr(self, "_prepared_launchers", None)
+        if prepared_launchers is not None:
+            prepared_launchers.clear()
+        prepared_dedup_launchers = getattr(self, "_prepared_dedup_launchers", None)
+        if prepared_dedup_launchers is not None:
+            prepared_dedup_launchers.clear()
         self._scratch_views = ()
         self._contiguous_slab_view = None
         super()._free_ipc_exports()
 
     def close(self) -> None:
         """Release IPC resources; forbidden while inside an active ``capture()`` context."""
-        if self._capture_context_depth:
+        if getattr(self, "_capture_context_depth", 0):
             raise RuntimeError(
                 "cannot close PCIeDCPKVGather inside an active capture() context"
             )
-        self._prepared_launchers.clear()
-        self._prepared_dedup_launchers.clear()
+        prepared_launchers = getattr(self, "_prepared_launchers", None)
+        if prepared_launchers is not None:
+            prepared_launchers.clear()
+        prepared_dedup_launchers = getattr(self, "_prepared_dedup_launchers", None)
+        if prepared_dedup_launchers is not None:
+            prepared_dedup_launchers.clear()
         super().close()
 
     def close_coordinated(self) -> None:
