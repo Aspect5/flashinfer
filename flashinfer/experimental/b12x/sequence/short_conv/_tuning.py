@@ -41,7 +41,7 @@ _BLOCK_C_VALUES = (32, 64, 128, 256)
 _TOKEN_BLOCK_VALUES = (1, 4, 8, 16, 32, 64)
 _TRITON_WARPS = (1, 2, 4, 8)
 _MAX_TILED_ELEMENTS = 8_192
-_MAX_TILED_ELEMENTS_PER_THREAD = 64
+_MAX_TILED_ELEMENTS_PER_THREAD = 32
 _VALID_MODES = frozenset(("decode", "prefill", "mixed"))
 _VALID_DTYPES = frozenset(("bfloat16", "float32"))
 _VALID_EFFORTS = frozenset(("off", "default", "audit"))
@@ -256,11 +256,13 @@ def default_config(
             token_block=1,
             num_warps=0,
         )
+    block_c = _default_block_c(query)
+    token_block = _default_token_block(query)
     return ShortConvConfig(
         backend="triton",
-        block_c=_default_block_c(query),
-        token_block=_default_token_block(query),
-        num_warps=4,
+        block_c=block_c,
+        token_block=token_block,
+        num_warps=8 if block_c == 256 and token_block > 8 else 4,
     )
 
 
@@ -499,7 +501,7 @@ TUNING = TuningContract(
     validate_query=_validate_query,
     validate_config=_validate_config,
     default_config=default_config,
-    candidate_contract_version=3,
+    candidate_contract_version=4,
     knobs=(
         Knob(
             name="backend",
