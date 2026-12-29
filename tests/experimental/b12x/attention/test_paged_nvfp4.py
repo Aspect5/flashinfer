@@ -2324,7 +2324,9 @@ def test_paged_nvfp4_sm121_d256_split_relbias_default_stages_cpu():
 
         # Contract invariants across all autotune efforts.
         from b12x.attention.paged_nvfp4._tuning import (
+            _DEFAULT_EFFORT_MIN_TILES_PER_SPLIT,
             _DEFAULT_EFFORT_SPLIT_WAVE_FACTORS,
+            MIN_TILES_PER_SPLIT_CHOICES,
             _eligible_split_wave_factors,
         )
 
@@ -2335,12 +2337,21 @@ def test_paged_nvfp4_sm121_d256_split_relbias_default_stages_cpu():
         default_pairs = [
             (stages, split)
             for stages in (2, 3, 4)
-            for split in (False, *((True,) * len(default_wfs)))
+            for split in (
+                False,
+                *(
+                    (True,)
+                    * (len(default_wfs) * len(_DEFAULT_EFFORT_MIN_TILES_PER_SPLIT))
+                ),
+            )
         ]
         audit_pairs = [
             (stages, split)
             for stages in (2, 3, 4)
-            for split in (False, *((True,) * len(eligible_wfs)))
+            for split in (
+                False,
+                *((True,) * (len(eligible_wfs) * len(MIN_TILES_PER_SPLIT_CHOICES))),
+            )
         ]
         for effort, expected in (
             ("off", [(3, True)]),
@@ -2705,6 +2716,11 @@ def test_paged_nvfp4_tunable_stages_and_split_kv_parity_and_cuda_graph(tmp_path)
                             "num_stages": stages,
                             "split_kv": split,
                             "split_wave_factor": 2 if split else None,
+                            "min_tiles_per_split": (
+                                (page_size // (16 if d >= 256 else 32))
+                                if split
+                                else None
+                            ),
                         }
                     ),
                 ),
@@ -2824,6 +2840,7 @@ def test_paged_nvfp4_tunable_stages_and_split_kv_parity_and_cuda_graph(tmp_path)
         device=device, autotune=True, compile_workers=0, cache_dir=tmp_path
     ) as sess:
         from b12x.attention.paged_nvfp4._tuning import (
+            _DEFAULT_EFFORT_MIN_TILES_PER_SPLIT,
             _DEFAULT_EFFORT_SPLIT_WAVE_FACTORS,
             _eligible_split_wave_factors,
         )
@@ -2836,13 +2853,15 @@ def test_paged_nvfp4_tunable_stages_and_split_kv_parity_and_cuda_graph(tmp_path)
             )
             if wf in _DEFAULT_EFFORT_SPLIT_WAVE_FACTORS
         )
-        expected_candidates = 3 * (1 + len(eligible_default_wfs))
+        expected_candidates = 3 * (
+            1 + len(eligible_default_wfs) * len(_DEFAULT_EFFORT_MIN_TILES_PER_SPLIT)
+        )
         assert len(eligible.candidates) == expected_candidates
         if (
             sess.device.identity.compute_capability in ((12, 0), (12, 1))
             and sess.device.identity.sm_count >= 30
         ):
-            assert expected_candidates == 9
+            assert expected_candidates == 27
         sess.prepare(
             (
                 tuned_plan.request(
