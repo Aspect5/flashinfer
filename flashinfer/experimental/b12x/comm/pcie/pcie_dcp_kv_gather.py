@@ -152,7 +152,7 @@ def _current_stream_capture_id(device: torch.device) -> int | None:
     return int(info[2])
 
 
-SUPPORTED_WORLD_SIZES = (2, 3, 4, 6, 8, 16)
+SUPPORTED_WORLD_SIZES = (2, 3, 4, 6, 8, 9, 16)
 NVFP4_LATENT_RECORD_BYTES = 288
 DEFAULT_TOPK = 512
 DEFAULT_MAX_ROWS = 96
