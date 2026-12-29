@@ -505,6 +505,11 @@ def query_from_runtime(
             active = (
                 blocks if blocks_override else min(blocks, _pick_blocks(inp.numel()))
             )
+        ro_allreduce = (
+            bool(raw["island_ro_allreduce"])
+            if raw.get("island_ro_allreduce") is not None
+            else bool(getattr(runtime, "ro_allreduce_enabled", False))
+        )
         controls = {
             "threads": int(runtime.threads),
             "wait_nanosleep_cycles": int(runtime.wait_nanosleep_cycles),
@@ -514,6 +519,7 @@ def query_from_runtime(
             "cross_island_rsag": False,
             "local_push": False,
             "cross_island_push": False,
+            "island_ro_allreduce": ro_allreduce,
             "inp": _tensor_call(inp),
             "output": None if out is None else _tensor_call(out),
         }
@@ -549,19 +555,19 @@ def query_from_runtime(
             )
         )
         # Sixteen active CTAs saturate PCIe while preserving SM capacity for overlapped GEMMs.
-        active = raw.get("active_blocks")
-        if active is None:
-            active = min(blocks, 16)
         transport = str(raw.get("transport", "sm_local"))
-        if transport not in ("sm_local", "ce_local"):
+        if transport not in ("sm_local", "ce_local", "ws_ro"):
             raise ValueError(f"unsupported island row-shard transport {transport!r}")
         if (
-            transport == "ce_local"
+            transport != "sm_local"
             and surface == "PCIeIslandRSAllReduce.row_to_col_all_to_all"
         ):
             raise ValueError(
-                "ce_local transport is not supported for row_to_col_all_to_all"
+                f"{transport} transport is not supported for row_to_col_all_to_all"
             )
+        active = raw.get("active_blocks")
+        if active is None:
+            active = min(blocks, 32 if transport == "ws_ro" else 16)
         controls = {
             "threads": threads,
             "blocks": blocks,
@@ -571,6 +577,12 @@ def query_from_runtime(
         }
         if transport != "sm_local":
             controls["transport"] = transport
+        if surface == "PCIeIslandRSAllReduce.row_to_col_all_to_all":
+            controls["a2a_bulk"] = (
+                bool(raw["a2a_bulk"])
+                if raw.get("a2a_bulk") is not None
+                else bool(getattr(runtime, "a2a_bulk_enabled", False))
+            )
         setup = {
             "max_elements": int(runtime.max_elements),
             "quarter_capacity": int(runtime.quarter_capacity),
@@ -696,13 +708,15 @@ def compile_owner_surface(query_payload, ordinal):
             )
             return (None, launcher) if vectorized else (launcher, None)
         if query.surface == "PCIeIslandRSAllReduce.all_reduce":
+            from math import prod
+            from b12x._lib.compile_plan import attach_programs
             from ._island_rs_cute import get_island_rs_launcher
 
             if call.get("cross_island_dma", False):
                 from ._island_copy import get_packet_programs
 
                 return get_packet_programs(query.rank, call["threads"], ordinal)
-            return get_island_rs_launcher(
+            rs_launcher = get_island_rs_launcher(
                 query.world_size,
                 query.rank,
                 ordinal,
@@ -712,6 +726,65 @@ def compile_owner_surface(query_payload, ordinal):
                 local_push=call.get("local_push", False),
                 cross_island_push=call.get("cross_island_push", False),
             )
+            if (
+                call.get("local_push", False)
+                and call.get("cross_island_push", False)
+                and not call.get("cross_island_rsag", False)
+                and int(call["threads"]) == 256
+                and bool(call.get("island_ro_allreduce", False))
+            ):
+                from ._island_ro_cute import (
+                    get_island_ro_allreduce_launcher,
+                    ro_slot_bytes_for_capacity,
+                )
+
+                elems = prod(call["inp"]["shape"])
+                inp_align = int(call["inp"]["alignment"])
+                out_call = call.get("output")
+                out_align = (
+                    inp_align if out_call is None else int(out_call["alignment"])
+                )
+                qcap = query.setup.get("quarter_capacity")
+                active_b = int(call.get("active_blocks") or call["blocks"])
+                if (
+                    qcap is not None
+                    and elems > 0
+                    and elems % 32 == 0
+                    and elems <= 64 * 7168
+                    and inp_align % 16 == 0
+                    and out_align % 16 == 0
+                    and 12 * ((elems * 2) // 4) <= ro_slot_bytes_for_capacity()
+                ):
+                    ro_launcher = get_island_ro_allreduce_launcher(
+                        query.rank, active_b, ordinal, threads=256
+                    )
+
+                    def _run_ro(
+                        slab_ptrs,
+                        inp_addr,
+                        out_addr,
+                        ro_off,
+                        ro_slot_bytes,
+                        num_elems,
+                        stream=None,
+                        *,
+                        active_blocks=None,
+                    ):
+                        return ro_launcher(
+                            slab_ptrs,
+                            inp_addr,
+                            out_addr,
+                            ro_off,
+                            ro_slot_bytes,
+                            num_elems,
+                            stream=stream,
+                            active_blocks=active_blocks,
+                        )
+
+                    _run_ro._is_island_ro_allreduce = True
+                    _run_ro._island_rs_fallback = rs_launcher
+                    return attach_programs(_run_ro, ro_launcher, rs_launcher)
+            return rs_launcher
         if query.surface == "PCIeIslandRSAllReduce.reduce_scatter":
             from ._island_copy import get_reduce_scatter_programs
 
@@ -734,7 +807,10 @@ def compile_owner_surface(query_payload, ordinal):
             from ._island_copy import get_row_to_col_all_to_all_programs
 
             return get_row_to_col_all_to_all_programs(
-                query.rank, call["threads"], ordinal
+                query.rank,
+                call["threads"],
+                ordinal,
+                a2a_bulk=bool(call.get("a2a_bulk", False)),
             )
     raise ValueError(f"unsupported PCIe owner surface {query.surface!r}")
 
