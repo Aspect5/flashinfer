@@ -74,7 +74,11 @@ from b12x._lib.intrinsics.packed import (
     nvfp4_pair_to_bf16x2_sm120,
     pack_f32x2_to_bfloat2,
 )
-from b12x._lib.utils.device import get_active_sm_count
+from b12x._lib.utils.device import (
+    cuda_device_context,
+    current_cuda_stream,
+    get_active_sm_count,
+)
 from b12x._lib.utils.pdl import sm120_consumer_pdl_enabled
 from b12x.attention._shared.cute.ops import LOG2_E
 from b12x.attention._shared.mla import decode_math as dm
@@ -7190,7 +7194,7 @@ def _prefill_runtime_args(
 ):
     from b12x.attention._shared.mla.prefill_mg import _to_cute
 
-    stream = cuda.CUstream(torch.cuda.current_stream().cuda_stream)
+    stream = current_cuda_stream(q.device)
     args = (
         _to_cute(q, cutlass.BFloat16, dynamic_layout=True),
         _to_cute(kv_flat, cutlass.Uint8, align=16),
@@ -7568,7 +7572,8 @@ def launch_h24_prefill(
             mxfp8_pack=mxfp8_pack,
             mxfp8_wo_pack=mxfp8_wo_pack,
         )
-        return run_compiled(prepared.program, runtime_args)
+        with cuda_device_context(q.device):
+            return run_compiled(prepared.program, runtime_args)
 
     traits = make_unified_traits(
         ModelType.DSV41, ComputeMode.BF16, ScaleFormat.NVFP4_E4M3, fp8_rope=False
@@ -7941,7 +7946,10 @@ def launch_h24_prefill(
     else:
         entry = kernel.call_single_rope if fuse_rope else kernel
 
-    compiled = launch(entry, compile_spec=spec, compile_args=args, runtime_args=args)
+    with cuda_device_context(q.device):
+        compiled = launch(
+            entry, compile_spec=spec, compile_args=args, runtime_args=args
+        )
     if compile_only_launches_enabled():
         return H24PrefillLaunch(
             program=compiled,

@@ -951,10 +951,44 @@ def effective_cooperative_sms(
     return active_sms - reserve_sms
 
 
+def cuda_device_context(
+    device: torch.device | int | str | None,
+):
+    """Return ``torch.cuda.device(device)`` for CUDA devices when CUDA is available.
+
+    Returns ``nullcontext()`` when CUDA is unavailable or ``device`` is ``None``,
+    a boolean, a negative integer, or a non-CUDA device (including string names
+    such as ``"cpu"`` or ``"meta"``).
+    """
+    if device is None or isinstance(device, bool) or not torch.cuda.is_available():
+        return nullcontext()
+    if isinstance(device, int):
+        return torch.cuda.device(device) if device >= 0 else nullcontext()
+    dev = torch.device(device) if isinstance(device, str) else device
+    if isinstance(dev, torch.device) and dev.type == "cuda":
+        return torch.cuda.device(dev)
+    return nullcontext()
+
+
 @torch._dynamo.disable
-def current_cuda_stream() -> cuda.CUstream:
-    """Return the current Torch CUDA stream as a CUDA driver stream handle."""
-    return cuda.CUstream(torch.cuda.current_stream().cuda_stream)
+def current_cuda_stream(
+    device: torch.device | int | str | None = None,
+) -> cuda.CUstream:
+    """Return the current Torch CUDA stream as a CUDA driver stream handle.
+
+    When ``device`` names a CUDA device (``torch.device``, non-negative integer
+    ordinal, or CUDA device string), resolves Torch's current stream on that
+    device instead of the ambient current CUDA device. ``None`` and non-CUDA
+    devices fall back to the ambient current stream.
+    """
+    if device is None or isinstance(device, bool):
+        return cuda.CUstream(torch.cuda.current_stream().cuda_stream)
+    dev = torch.device(device) if isinstance(device, str) else device
+    if isinstance(dev, torch.device) and dev.type != "cuda":
+        return cuda.CUstream(torch.cuda.current_stream().cuda_stream)
+    if isinstance(dev, int) and dev < 0:
+        return cuda.CUstream(torch.cuda.current_stream().cuda_stream)
+    return cuda.CUstream(torch.cuda.current_stream(dev).cuda_stream)
 
 
 def cuda_stream_to_int(stream: object | None) -> int | None:
@@ -967,10 +1001,13 @@ def cuda_stream_to_int(stream: object | None) -> int | None:
     return int(stream)
 
 
-def cuda_stream_from_int_or_current(stream_int: int | None) -> cuda.CUstream:
+def cuda_stream_from_int_or_current(
+    stream_int: int | None,
+    device: torch.device | int | str | None = None,
+) -> cuda.CUstream:
     """Use a supplied raw CUDA stream handle, or fall back to Torch's current stream."""
     if stream_int is None:
-        return current_cuda_stream()
+        return current_cuda_stream(device)
     return cuda.CUstream(int(stream_int))
 
 

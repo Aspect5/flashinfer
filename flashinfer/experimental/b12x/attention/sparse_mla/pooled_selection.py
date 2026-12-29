@@ -11,6 +11,7 @@ import triton.language as tl
 from b12x._lib.compile_plan import load_programs
 from b12x._lib.compile_pool import CompileJob
 from b12x._lib.program_cache import program_cache
+from b12x._lib.utils.device import cuda_device_context
 from b12x.preparation import FrozenMapping, MemoryRequirements, Plan
 
 from ._tuning import SparseMlaConfig, SparseMlaQuery, TUNING
@@ -182,29 +183,30 @@ def expand_pooled_topk_to_physical_slots(
         )
     elif rows:
         block_cols = 128
-        _expand_pooled_topk_to_physical_slots_kernel[
-            (rows, triton.cdiv(output_width, block_cols))
-        ](
-            pool_indices,
-            last_token_positions,
-            request_ids,
-            block_table,
-            output,
-            active_counts,
-            int(pool_indices.stride(0)),
-            int(block_table.stride(0)),
-            int(output.stride(0)),
-            int(block_table.shape[0]),
-            int(block_table.shape[1]),
-            int(num_cache_blocks),
-            HISTORY_TOKENS=pool_topk * pool_size,
-            OUTPUT_WIDTH=output_width,
-            POOL_SIZE=pool_size,
-            BLOCK_SIZE=block_size,
-            BLOCK_STRIDE_ROWS=block_stride_rows,
-            BLOCK_COLS=block_cols,
-            num_warps=4,
-        )
+        with cuda_device_context(pool_indices.device):
+            _expand_pooled_topk_to_physical_slots_kernel[
+                (rows, triton.cdiv(output_width, block_cols))
+            ](
+                pool_indices,
+                last_token_positions,
+                request_ids,
+                block_table,
+                output,
+                active_counts,
+                int(pool_indices.stride(0)),
+                int(block_table.stride(0)),
+                int(output.stride(0)),
+                int(block_table.shape[0]),
+                int(block_table.shape[1]),
+                int(num_cache_blocks),
+                HISTORY_TOKENS=pool_topk * pool_size,
+                OUTPUT_WIDTH=output_width,
+                POOL_SIZE=pool_size,
+                BLOCK_SIZE=block_size,
+                BLOCK_STRIDE_ROWS=block_stride_rows,
+                BLOCK_COLS=block_cols,
+                num_warps=4,
+            )
 
 
 @dataclass(frozen=True)
@@ -280,26 +282,27 @@ class _PooledSelectionState:
         ):
             raise ValueError("pooled selection exceeds prepared capacity")
         if rows:
-            self.program[(rows, triton.cdiv(q.max_width, 128), 1)](
-                pool_indices,
-                positions,
-                request_ids,
-                block_table,
-                output,
-                active_counts,
-                int(pool_indices.stride(0)),
-                int(block_table.stride(0)),
-                int(output.stride(0)),
-                int(block_table.shape[0]),
-                int(block_table.shape[1]),
-                int(num_cache_blocks),
-                q.pool_topk * q.pool_size,
-                q.max_width,
-                q.pool_size,
-                q.page_size,
-                q.physical_block_size,
-                128,
-            )
+            with cuda_device_context(pool_indices.device):
+                self.program[(rows, triton.cdiv(q.max_width, 128), 1)](
+                    pool_indices,
+                    positions,
+                    request_ids,
+                    block_table,
+                    output,
+                    active_counts,
+                    int(pool_indices.stride(0)),
+                    int(block_table.stride(0)),
+                    int(output.stride(0)),
+                    int(block_table.shape[0]),
+                    int(block_table.shape[1]),
+                    int(num_cache_blocks),
+                    q.pool_topk * q.pool_size,
+                    q.max_width,
+                    q.pool_size,
+                    q.page_size,
+                    q.physical_block_size,
+                    128,
+                )
 
 
 def plan_pooled_selection(
@@ -374,9 +377,10 @@ def plan_pooled_selection(
     payload.pop("autotune_effort", None)
 
     def _materialize(_selection, detected) -> _PooledSelectionState:
-        program = compile_pooled_selection(payload, detected.ordinal)
-        load_programs(program)
-        return _PooledSelectionState(query, program)
+        with cuda_device_context(detected.ordinal):
+            program = compile_pooled_selection(payload, detected.ordinal)
+            load_programs(program)
+            return _PooledSelectionState(query, program)
 
     return Plan(
         contract=TUNING,
