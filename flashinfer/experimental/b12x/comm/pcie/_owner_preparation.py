@@ -87,6 +87,8 @@ def _surfaces_for_runtime(runtime) -> tuple[str, ...]:
         return ()
     if primary == "PCIeIslandRSAllReduce.all_reduce":
         return (primary, *_ISLAND_ROW_SHARD_SURFACES)
+    if primary == "DcpKvReconstruct.reconstruct":
+        return (primary, "DcpKvReconstruct.reconstruct_m5_kv")
     return (primary,)
 
 
@@ -136,7 +138,10 @@ def query_from_runtime(
             "slots": 2,
         }
     elif surface == "SmP2PAllGather.all_gather_to_dst":
+        import torch
+
         inp, out = raw["inp"], raw.get("out")
+        gate = raw.get("gate")
         runtime_device = getattr(runtime, "device", None)
         if runtime_device is not None and inp.device != runtime_device:
             raise ValueError(
@@ -192,6 +197,37 @@ def query_from_runtime(
                         raise ValueError(
                             "SM-P2P all_gather_to_dst requires 16-byte aligned src and dst pointers"
                         )
+        has_gate = bool(raw.get("has_gate", False)) or gate is not None
+        if gate is not None:
+            if runtime_device is not None and gate.device != runtime_device:
+                raise ValueError(
+                    f"gate device {gate.device} does not match channel device {runtime_device}"
+                )
+            if (
+                gate.dtype != torch.int32
+                or int(gate.numel()) != 1
+                or not gate.is_contiguous()
+            ):
+                raise ValueError(
+                    "SM-P2P all_gather_to_dst gate must be a 1-element contiguous int32 tensor"
+                )
+            if not hasattr(gate, "fake_mode"):
+                gate_ptr = int(gate.data_ptr())
+                if (
+                    runtime_device is not None
+                    and runtime_device.type == "cuda"
+                    and gate_ptr % 4 != 0
+                ):
+                    raise ValueError(
+                        "SM-P2P all_gather_to_dst gate must be 4-byte aligned"
+                    )
+                if out is not None and not hasattr(out, "fake_mode"):
+                    dst_ptr = int(out.data_ptr())
+                    out_bytes = int(runtime.world_size) * shard_bytes
+                    if gate_ptr < dst_ptr + out_bytes and dst_ptr < gate_ptr + 4:
+                        raise ValueError(
+                            "SM-P2P all_gather_to_dst output overlaps gate storage"
+                        )
         controls = {
             "threads": int(runtime.threads),
             "blocks": int(runtime.blocks),
@@ -199,6 +235,8 @@ def query_from_runtime(
             "inp": _tensor_call(inp),
             "output": None if out is None else _tensor_call(out),
         }
+        if has_gate:
+            controls["has_gate"] = True
         setup = {
             "max_bytes": int(runtime.max_bytes),
             "shard_capacity": int(runtime.shard_capacity),
@@ -452,6 +490,50 @@ def query_from_runtime(
             "shard_capacity": int(runtime.shard_capacity),
             "slab_bytes": _runtime_slab_bytes(runtime),
         }
+    elif surface == "DcpKvReconstruct.reconstruct_m5_kv":
+        import torch
+
+        from ._dcp_kv_reconstruct_m5_cute import _M5_LOCAL_PAGE_BYTES
+        from .pcie_dcp_kv_reconstruct import compute_chunk_superpages
+
+        start_sp = raw["start_sp"]
+        end_sp = raw["end_sp"]
+        if start_sp.dtype != end_sp.dtype or start_sp.dtype not in (
+            torch.int32,
+            torch.int64,
+        ):
+            raise ValueError("start_sp and end_sp must both be int32 or both be int64")
+        bounds_i64 = start_sp.dtype == torch.int64
+        max_superpages = int(raw["max_superpages"])
+        compute_chunk_superpages(
+            shard_capacity=int(runtime.shard_capacity),
+            local_page_bytes=_M5_LOCAL_PAGE_BYTES,
+            max_superpages=max_superpages,
+        )
+        controls = {
+            "threads": int(runtime.threads),
+            "blocks": int(runtime.blocks),
+            "bounds_i64": bounds_i64,
+            "max_superpages": max_superpages,
+            "c_key": _tensor_call(raw["c_key"]),
+            "c_val": _tensor_call(raw["c_val"]),
+            "c_ks": _tensor_call(raw["c_ks"]),
+            "c_vs": _tensor_call(raw["c_vs"]),
+            "c_idx": _tensor_call(raw["c_idx"]),
+            "page_table": _tensor_call(raw["page_table"]),
+            "d_key": _tensor_call(raw["d_key"]),
+            "d_val": _tensor_call(raw["d_val"]),
+            "d_ks": _tensor_call(raw["d_ks"]),
+            "d_vs": _tensor_call(raw["d_vs"]),
+            "d_idx": _tensor_call(raw["d_idx"]),
+            "start_sp": _tensor_call(start_sp),
+            "end_sp": _tensor_call(end_sp),
+        }
+        setup = {
+            "max_shard_bytes": int(runtime.max_shard_bytes),
+            "shard_capacity": int(runtime.shard_capacity),
+            "slab_bytes": _runtime_slab_bytes(runtime),
+        }
     elif surface == "VocabParallelArgmax.fused_add_argmax":
         base, bias = raw["base"], raw["bias"]
         controls = {
@@ -653,6 +735,7 @@ def compile_owner_surface(query_payload, ordinal):
                 world_size=query.world_size,
                 rank=query.rank,
                 threads=int(call["threads"]),
+                has_gate=bool(call.get("has_gate", False)),
                 device_index=ordinal,
             )
         if query.surface == "WireMxfp8RSAG.rs_rmsnorm_mxfp8_ag":
@@ -695,6 +778,16 @@ def compile_owner_surface(query_payload, ordinal):
                 threads=int(call["threads"]),
                 bounds_i64=bool(call.get("bounds_i64", False)),
                 planar_index=int(call.get("planar_index", 0)),
+                device_index=ordinal,
+            )
+        if query.surface == "DcpKvReconstruct.reconstruct_m5_kv":
+            from ._dcp_kv_reconstruct_m5_cute import _get_compiled_dcp_kv_reconstruct_m5
+
+            return _get_compiled_dcp_kv_reconstruct_m5(
+                world_size=query.world_size,
+                rank=query.rank,
+                threads=int(call["threads"]),
+                bounds_i64=bool(call.get("bounds_i64", False)),
                 device_index=ordinal,
             )
         if query.surface == "VocabParallelArgmax.fused_add_argmax":
@@ -885,6 +978,7 @@ def plan(
     if query.surface in (
         "SmP2PAllGather.all_gather_to_dst",
         "DcpKvReconstruct.reconstruct",
+        "DcpKvReconstruct.reconstruct_m5_kv",
     ) and (
         int(query.call["blocks"]) != int(runtime.blocks)
         or int(query.call["threads"]) != int(runtime.threads)
@@ -988,11 +1082,40 @@ def prepared_call(state, **actual):
     if query.surface == "SmP2PAllGather.all_gather_to_dst":
         inp = actual["inp"]
         out = actual.get("out")
+        gate = actual.get("gate")
+        has_gate = bool(query.call.get("has_gate", False))
         if not inp.is_contiguous():
             raise ValueError("SM-P2P all_gather_to_dst requires contiguous input")
         shard_bytes = int(inp.numel()) * int(inp.element_size())
-        runtime._validate_prepared_state(state, shard_bytes=shard_bytes)
-        if out is None:
+        if not has_gate and gate is not None:
+            runtime._validate_prepared_state(
+                state, shard_bytes=shard_bytes, has_gate=True
+            )
+        runtime._validate_prepared_state(
+            state, shard_bytes=shard_bytes, has_gate=has_gate
+        )
+        synthetic_gate: list[object] = []
+
+        def _produce_gate() -> None:
+            if not synthetic_gate:
+                import torch
+
+                synthetic_gate.append(
+                    torch.ones((1,), dtype=torch.int32, device=inp.device)
+                )
+
+        def _restore_gate() -> None:
+            synthetic_gate.clear()
+
+        def _run():
+            run_gate = gate
+            if has_gate and run_gate is None:
+                if not synthetic_gate:
+                    _produce_gate()
+                run_gate = synthetic_gate[0]
+            return runtime._run_prepared(state, inp, out=out, gate=run_gate)
+
+        if out is None and not hasattr(inp, "fake_mode"):
             import torch
 
             out = torch.empty(
@@ -1001,8 +1124,10 @@ def prepared_call(state, **actual):
                 device=inp.device,
             )
         return PreparedCall(
-            run=lambda: runtime._run_prepared(state, inp, out=out),
+            run=_run,
             output=out,
+            produce=_produce_gate if (has_gate and gate is None) else None,
+            restore=_restore_gate if (has_gate and gate is None) else None,
             capture_safe=True,
             capture_context=lambda: runtime._capture_prepared(state),
         )
@@ -1231,6 +1356,54 @@ def prepared_call(state, **actual):
                 blocks=blocks,
             ),
             output=dst,
+            capture_safe=True,
+            capture_context=lambda: runtime._capture_prepared(state),
+        )
+    if query.surface == "DcpKvReconstruct.reconstruct_m5_kv":
+        import torch
+
+        c_key = actual["c_key"]
+        c_val = actual["c_val"]
+        c_ks = actual["c_ks"]
+        c_vs = actual["c_vs"]
+        c_idx = actual["c_idx"]
+        page_table = actual["page_table"]
+        d_key = actual["d_key"]
+        d_val = actual["d_val"]
+        d_ks = actual["d_ks"]
+        d_vs = actual["d_vs"]
+        d_idx = actual["d_idx"]
+        start_sp = actual["start_sp"]
+        end_sp = actual["end_sp"]
+        if start_sp.dtype != end_sp.dtype or start_sp.dtype not in (
+            torch.int32,
+            torch.int64,
+        ):
+            raise ValueError("start_sp and end_sp must both be int32 or both be int64")
+        bounds_i64 = start_sp.dtype == torch.int64
+        max_superpages = int(actual.get("max_superpages", query.call["max_superpages"]))
+        runtime._validate_prepared_m5_kv_state(
+            state, bounds_i64=bounds_i64, max_superpages=max_superpages
+        )
+        return PreparedCall(
+            run=lambda: runtime._run_prepared_m5_kv(
+                state,
+                c_key,
+                c_val,
+                c_ks,
+                c_vs,
+                c_idx,
+                page_table,
+                d_key,
+                d_val,
+                d_ks,
+                d_vs,
+                d_idx,
+                start_sp,
+                end_sp,
+                max_superpages=max_superpages,
+            ),
+            output=d_idx,
             capture_safe=True,
             capture_context=lambda: runtime._capture_prepared(state),
         )
