@@ -4561,6 +4561,7 @@ def plan_w4a8_tiny_decode_direct_pool(
         query.intermediate_size,
         query.top_k,
         query.activation,
+        k=query.hidden_size,
     )
 
     def jobs(config, detected_device):
