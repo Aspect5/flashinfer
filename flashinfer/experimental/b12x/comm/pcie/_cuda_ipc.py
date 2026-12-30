@@ -185,10 +185,16 @@ class CudaRTLibrary:
 @contextmanager
 def cuda_runtime_device(device: torch.device, ipc: object) -> Iterator[None]:
     """Select ``device`` on ``ipc`` and restore the caller's active CUDA device."""
-    if device.type != "cuda" or device.index is None:
+    if (
+        device.type != "cuda"
+        or device.index is None
+        or not hasattr(ipc, "cudaSetDevice")
+    ):
         yield
         return
     previous_device: int | None = None
+    # Inspect the class rather than instance attributes so MagicMock stubs do not
+    # auto-synthesize a non-integer cudaGetDevice callable.
     if hasattr(type(ipc), "cudaGetDevice"):
         try:
             previous_device = int(ipc.cudaGetDevice())
