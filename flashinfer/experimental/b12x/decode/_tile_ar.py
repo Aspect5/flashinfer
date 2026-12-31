@@ -551,7 +551,13 @@ def validate_decode_geometry(
     check_wo: bool = True,
 ) -> None:
     """Shared backend-aware geometry validator used by planning, ``is_supported``, and direct kernels."""
-    if backend is not None and backend not in ("w4a8", "w4a8_ffn", "trellismx_p8"):
+    if backend is not None and backend not in (
+        "w4a8",
+        "w4a8_ffn",
+        "trellismx_p8",
+        "bvt33",
+        "bvt33_ffn",
+    ):
         raise ValueError(f"unsupported decode backend {backend!r}")
     if isinstance(world_size, bool) or not isinstance(world_size, int):
         raise ValueError(f"unsupported world_size {world_size!r}")
@@ -587,7 +593,7 @@ def validate_decode_geometry(
     sh = int(shared_inter)
     if sh < 0 or (sh > 0 and sh % 64 != 0):
         raise ValueError(f"shared_inter must be 0 or a multiple of 64 >= 64, got {sh}")
-    if check_wo and backend != "w4a8_ffn":
+    if check_wo and backend not in ("w4a8_ffn", "bvt33_ffn"):
         if int(local_groups) <= 0:
             raise ValueError(f"local_groups must be >= 1, got {local_groups}")
         if int(rank_dim) < 128 or int(rank_dim) % 128 != 0:
