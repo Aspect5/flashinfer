@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 import math
-from typing import Mapping
+from typing import Any, Mapping
 
 import torch
 import cutlass
