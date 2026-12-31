@@ -39,7 +39,11 @@ class PreparedDecodeState:
 
     query: DecodeLayerQuery
     config: DecodeLayerConfig
-    layout: W4A8DecodeScratchLayout | TrellisMXDecodeScratchLayout | Bvt33DecodeScratchLayout
+    layout: (
+        W4A8DecodeScratchLayout
+        | TrellisMXDecodeScratchLayout
+        | Bvt33DecodeScratchLayout
+    )
     runner: object
     post_runner: object | None = None
 
@@ -374,7 +378,11 @@ def plan_decode_layer(
         # Runtime rank & slot_mode allow all ranks & Lamport phases to share ONE cubin!
         if query.backend in ("bvt33", "bvt33_ffn"):
             bvt_kw = _bvt33_compile_kwargs(
-                query, config, device_slot_selection=True, slot_bias=0, num_banks=num_banks
+                query,
+                config,
+                device_slot_selection=True,
+                slot_bias=0,
+                num_banks=num_banks,
             )
             bvt_kw["rank"] = 0
             return (

@@ -142,9 +142,7 @@ def test_bvt33_tuning_validation_rejects_illegal_configs() -> None:
 def test_bvt33_launch_spec_accepts_legacy_p8_config_gracefully() -> None:
     from b12x.moe._shared.p8.bvt33.runtime import Bvt33ProgramSpec
 
-    base = Bvt33ProgramSpec(
-        experts=384, hidden=5120, intermediate=1152, topk=6
-    )
+    base = Bvt33ProgramSpec(experts=384, hidden=5120, intermediate=1152, topk=6)
     assert bvt33_launch_spec(base, None) is base
     assert bvt33_launch_spec(base, P8LaunchConfig()) is base
     with pytest.raises(TypeError, match="BVT33 config"):

@@ -234,7 +234,9 @@ def b33_st_shared_v4_u32(
 
 
 @dsl_user_op
-def b33_ld_na_v4_u32(addr: Int64, *, loc=None, ip=None) -> Tuple[Uint32, Uint32, Uint32, Uint32]:
+def b33_ld_na_v4_u32(
+    addr: Int64, *, loc=None, ip=None
+) -> Tuple[Uint32, Uint32, Uint32, Uint32]:
     """L1::no_allocate streaming load WITHOUT L2::evict_first (bypasses L1, caches hot experts in L2)."""
     res = llvm.inline_asm(
         llvm.StructType.get_literal([T.i32(), T.i32(), T.i32(), T.i32()]),
@@ -309,7 +311,9 @@ def b33_red_add_f32(addr: Int64, val: Float32, *, loc=None, ip=None) -> None:
 
 
 @dsl_user_op
-def b33_red_add_v2_f32(addr: Int64, f0: Float32, f1: Float32, *, loc=None, ip=None) -> None:
+def b33_red_add_v2_f32(
+    addr: Int64, f0: Float32, f1: Float32, *, loc=None, ip=None
+) -> None:
     """SM120 native 8B vectorized atomic float2 reduction (REDG.E.ADD.F32x2)."""
     llvm.inline_asm(
         None,
@@ -330,7 +334,14 @@ def b33_red_add_v2_f32(addr: Int64, f0: Float32, f1: Float32, *, loc=None, ip=No
 
 @dsl_user_op
 def b33_red_add_v4_f32(
-    addr: Int64, f0: Float32, f1: Float32, f2: Float32, f3: Float32, *, loc=None, ip=None
+    addr: Int64,
+    f0: Float32,
+    f1: Float32,
+    f2: Float32,
+    f3: Float32,
+    *,
+    loc=None,
+    ip=None,
 ) -> None:
     """SM120 native 16B vectorized atomic float4 reduction (REDG.E.ADD.F32x4)."""
     llvm.inline_asm(
@@ -533,6 +544,7 @@ def b33_e4m3x2x4_dot_h2x4_f32(
         )
     )
 
+
 @dsl_user_op
 def b33_mma_4x_e4m3_sfb127(
     d00: Float32,
@@ -634,7 +646,9 @@ def b33_mma_4x_e4m3_sfb127(
 
 
 @dsl_user_op
-def b33_shfl_xor_u32(val: Uint32, mask: cutlass.Constexpr[int] = 1, *, loc=None, ip=None) -> Uint32:
+def b33_shfl_xor_u32(
+    val: Uint32, mask: cutlass.Constexpr[int] = 1, *, loc=None, ip=None
+) -> Uint32:
     """Warp butterfly shuffle (lane ^ mask) for D=32 cross-lane circular ring closure."""
     return Uint32(
         llvm.inline_asm(
@@ -690,7 +704,10 @@ def b33_hyb_octant_decode_u16(
     return Uint32(
         llvm.inline_asm(
             T.i32(),
-            [Uint32(w_raw).ir_value(loc=loc, ip=ip), Uint32(s_lut).ir_value(loc=loc, ip=ip)],
+            [
+                Uint32(w_raw).ir_value(loc=loc, ip=ip),
+                Uint32(s_lut).ir_value(loc=loc, ip=ip),
+            ],
             asm,
             "=r,r,r",
             has_side_effects=False,
@@ -764,15 +781,34 @@ def b33_hyb_unpack_2pairs_qmma(
 
 @dsl_user_op
 def b33_mma_4x_e4m3_sfb125(
-    d00: Float32, d01: Float32, d02: Float32, d03: Float32,
-    d10: Float32, d11: Float32, d12: Float32, d13: Float32,
-    d20: Float32, d21: Float32, d22: Float32, d23: Float32,
-    d30: Float32, d31: Float32, d32: Float32, d33: Float32,
-    a0: Uint32, a1: Uint32, a2: Uint32, a3: Uint32,
-    b00: Uint32, b01: Uint32,
-    b10: Uint32, b11: Uint32,
-    b20: Uint32, b21: Uint32,
-    b30: Uint32, b31: Uint32,
+    d00: Float32,
+    d01: Float32,
+    d02: Float32,
+    d03: Float32,
+    d10: Float32,
+    d11: Float32,
+    d12: Float32,
+    d13: Float32,
+    d20: Float32,
+    d21: Float32,
+    d22: Float32,
+    d23: Float32,
+    d30: Float32,
+    d31: Float32,
+    d32: Float32,
+    d33: Float32,
+    a0: Uint32,
+    a1: Uint32,
+    a2: Uint32,
+    a3: Uint32,
+    b00: Uint32,
+    b01: Uint32,
+    b10: Uint32,
+    b11: Uint32,
+    b20: Uint32,
+    b21: Uint32,
+    b30: Uint32,
+    b31: Uint32,
     sfa: Uint32,
     *,
     loc=None,
@@ -803,7 +839,24 @@ def b33_mma_4x_e4m3_sfb125(
         for v in (a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa)
     ] + [
         Float32(v).ir_value(loc=loc, ip=ip)
-        for v in (d00, d01, d02, d03, d10, d11, d12, d13, d20, d21, d22, d23, d30, d31, d32, d33)
+        for v in (
+            d00,
+            d01,
+            d02,
+            d03,
+            d10,
+            d11,
+            d12,
+            d13,
+            d20,
+            d21,
+            d22,
+            d23,
+            d30,
+            d31,
+            d32,
+            d33,
+        )
     ]
     res = llvm.inline_asm(
         llvm.StructType.get_literal([T.f32()] * 16),
@@ -997,7 +1050,9 @@ def _p8k_extract_one_row(
     k_i = int(ks)
     a0_w = (
         b33_shfl_xor_u32(a0, 1)
-        if cutlass.const_expr(bool(hyb_d32) and (k_i == 3 or (r_i == RATE_300 and k_i == 2)))
+        if cutlass.const_expr(
+            bool(hyb_d32) and (k_i == 3 or (r_i == RATE_300 and k_i == 2))
+        )
         else a0
     )
     if cutlass.const_expr(r_i == RATE_150):
@@ -1214,7 +1269,9 @@ def _p8k_unpack_4pairs(
         sr = 29 - lb
         p0 = b33_hyb_octant_decode_u16(w_lo, s_pair, win_mask, sr, lb)
         p1 = b33_hyb_octant_decode_u16(w_lo >> Uint32(k_step), s_pair, win_mask, sr, lb)
-        p2 = b33_hyb_octant_decode_u16(w_lo >> Uint32(k_step * 2), s_pair, win_mask, sr, lb)
+        p2 = b33_hyb_octant_decode_u16(
+            w_lo >> Uint32(k_step * 2), s_pair, win_mask, sr, lb
+        )
         p3 = b33_hyb_octant_decode_u16(w_s3, s_pair, win_mask, sr, lb)
         return p0, p1, p2, p3
     l_bits = P8K_RATE_LBITS[int(rate)]
@@ -1261,8 +1318,12 @@ def bvt33_unpack_qmma_pair8k(
         bm = (eff_entries - 1) << 1
         w_lo = w_pair[0]
         w_s3 = w_pair[1]
-        b0 = b33_hyb_unpack_2pairs_qmma(w_lo, w_lo >> Uint32(k_step), s_pair, win_mask, srb, bm)
-        b1 = b33_hyb_unpack_2pairs_qmma(w_lo >> Uint32(k_step * 2), w_s3, s_pair, win_mask, srb, bm)
+        b0 = b33_hyb_unpack_2pairs_qmma(
+            w_lo, w_lo >> Uint32(k_step), s_pair, win_mask, srb, bm
+        )
+        b1 = b33_hyb_unpack_2pairs_qmma(
+            w_lo >> Uint32(k_step * 2), w_s3, s_pair, win_mask, srb, bm
+        )
         return b0, b1
     p0, p1, p2, p3 = _p8k_unpack_4pairs(
         w_pair[0], w_pair[1], s_pair, rate, lut_entries, sign_xor_mode
@@ -1500,7 +1561,16 @@ __all__ = [
 # 4. Frozen Coalition HYB-8K-D2 / HYB-4K-D4 (4x32) Zero-Shuffle D=64 Ring Ops
 # =============================================================================
 
-HYB4X32_RATE_SB32_BYTES = {0: 192, 1: 256, 3: 320, 5: 384, 6: 448, 7: 512, 8: 640, 12: 576}
+HYB4X32_RATE_SB32_BYTES = {
+    0: 192,
+    1: 256,
+    3: 320,
+    5: 384,
+    6: 448,
+    7: 512,
+    8: 640,
+    12: 576,
+}
 HYB4X32_RATE_SBITS = {0: 10, 1: 10, 3: 10, 5: 10, 6: 9, 7: 8}
 HYB4X32_RATE_WINBITS = {0: 13, 1: 14, 3: 15, 5: 16, 6: 16, 7: 16}
 
@@ -1557,7 +1627,10 @@ def b33_hyb_d2_decode_u16(
     return Uint32(
         llvm.inline_asm(
             T.i32(),
-            [Uint32(win).ir_value(loc=loc, ip=ip), Uint32(s_lut).ir_value(loc=loc, ip=ip)],
+            [
+                Uint32(win).ir_value(loc=loc, ip=ip),
+                Uint32(s_lut).ir_value(loc=loc, ip=ip),
+            ],
             asm,
             "=r,r,r",
             has_side_effects=False,
@@ -1832,7 +1905,16 @@ N32K64_RATE_SBITS_FLAGSHIP = (11, 11, 11, 10, 9, 8)
 N32K64_RATE_SBITS_FAST = (11, 11, 10, 10, 9, 8)
 N32K64_RATE_SBITS = {0: 11, 1: 11, 3: 11, 5: 10, 6: 9, 7: 8}
 N32K64_RATE_WINBITS = {0: 14, 1: 15, 3: 16, 5: 16, 6: 16, 7: 16}
-N32K64_RATE_SB_BYTES = {0: 384, 1: 512, 3: 640, 5: 768, 6: 896, 7: 1024, 8: 1280, 12: 1152}
+N32K64_RATE_SB_BYTES = {
+    0: 384,
+    1: 512,
+    3: 640,
+    5: 768,
+    6: 896,
+    7: 1024,
+    8: 1280,
+    12: 1152,
+}
 
 
 def pack_n32k64_rate_sbits(s_bits) -> int:
@@ -1842,7 +1924,9 @@ def pack_n32k64_rate_sbits(s_bits) -> int:
     """
     seq = tuple(int(x) for x in s_bits)
     if len(seq) != 6:
-        raise ValueError(f"Expected 6 rate_s_bits entries for {N32K64_RATE_IDS}; got {list(seq)}")
+        raise ValueError(
+            f"Expected 6 rate_s_bits entries for {N32K64_RATE_IDS}; got {list(seq)}"
+        )
     packed = 0
     for i, sb in enumerate(seq):
         if not (1 <= sb <= 15):
@@ -1856,7 +1940,9 @@ def pack_n32k64_rate_sbits(s_bits) -> int:
     return packed
 
 
-def unpack_n32k64_rate_sbits(rate_s_bits_packed: int) -> tuple[int, int, int, int, int, int]:
+def unpack_n32k64_rate_sbits(
+    rate_s_bits_packed: int,
+) -> tuple[int, int, int, int, int, int]:
     p = int(rate_s_bits_packed)
     return tuple((p >> (4 * i)) & 0xF for i in range(6))
 
@@ -1864,7 +1950,9 @@ def unpack_n32k64_rate_sbits(rate_s_bits_packed: int) -> tuple[int, int, int, in
 N32K64_DEFAULT_SBITS_PACKED = pack_n32k64_rate_sbits(N32K64_RATE_SBITS_FLAGSHIP)
 
 
-def n32k64_win_bits(rate: int, rate_s_bits_packed: int = N32K64_DEFAULT_SBITS_PACKED) -> int:
+def n32k64_win_bits(
+    rate: int, rate_s_bits_packed: int = N32K64_DEFAULT_SBITS_PACKED
+) -> int:
     """Return L = s_bits + k_step for a single-plane rate id under the header-driven schedule."""
     r = int(rate)
     slot = N32K64_RATE_ID_TO_SLOT[r]
@@ -1873,13 +1961,14 @@ def n32k64_win_bits(rate: int, rate_s_bits_packed: int = N32K64_DEFAULT_SBITS_PA
 
 
 @dsl_user_op
-def b33_shfl_idx_u32(
-    val: Uint32, src_lane: Int32, *, loc=None, ip=None
-) -> Uint32:
+def b33_shfl_idx_u32(val: Uint32, src_lane: Int32, *, loc=None, ip=None) -> Uint32:
     return Uint32(
         llvm.inline_asm(
             T.i32(),
-            [Uint32(val).ir_value(loc=loc, ip=ip), Int32(src_lane).ir_value(loc=loc, ip=ip)],
+            [
+                Uint32(val).ir_value(loc=loc, ip=ip),
+                Int32(src_lane).ir_value(loc=loc, ip=ip),
+            ],
             "shfl.sync.idx.b32 $0, $1, $2, 0x1f, 0xffffffff;",
             "=r,r,r",
             has_side_effects=False,
@@ -1920,7 +2009,9 @@ def bvt33_ldg_n32k64_raw(
         return (w0, w1, w2)
     elif cutlass.const_expr(r == RATE_200):
         if cutlass.const_expr(use_noalloc and evict_first):
-            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(sb_ptr + (l64 << Int64(4)), l2_policy)
+            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(
+                sb_ptr + (l64 << Int64(4)), l2_policy
+            )
         elif cutlass.const_expr(use_noalloc):
             w0, w1, w2, w3 = b33_ld_na_v4_u32(sb_ptr + (l64 << Int64(4)))
         else:
@@ -1928,7 +2019,9 @@ def bvt33_ldg_n32k64_raw(
         return (w0, w1, w2, w3)
     elif cutlass.const_expr(r == RATE_250):
         if cutlass.const_expr(use_noalloc and evict_first):
-            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(sb_ptr + (l64 << Int64(4)), l2_policy)
+            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(
+                sb_ptr + (l64 << Int64(4)), l2_policy
+            )
             w4 = b33_ld_na_evict_u32(sb_ptr + Int64(512) + (l64 << Int64(2)), l2_policy)
         elif cutlass.const_expr(use_noalloc):
             w0, w1, w2, w3 = b33_ld_na_v4_u32(sb_ptr + (l64 << Int64(4)))
@@ -1939,8 +2032,12 @@ def bvt33_ldg_n32k64_raw(
         return (w0, w1, w2, w3, w4)
     elif cutlass.const_expr(r == RATE_300):
         if cutlass.const_expr(use_noalloc and evict_first):
-            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(sb_ptr + (l64 << Int64(4)), l2_policy)
-            w4, w5 = b33_ld_na_evict_v2_u32(sb_ptr + Int64(512) + (l64 << Int64(3)), l2_policy)
+            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(
+                sb_ptr + (l64 << Int64(4)), l2_policy
+            )
+            w4, w5 = b33_ld_na_evict_v2_u32(
+                sb_ptr + Int64(512) + (l64 << Int64(3)), l2_policy
+            )
         elif cutlass.const_expr(use_noalloc):
             w0, w1, w2, w3 = b33_ld_na_v4_u32(sb_ptr + (l64 << Int64(4)))
             w4, w5 = b33_ld_na_v2_u32(sb_ptr + Int64(512) + (l64 << Int64(3)))
@@ -1950,8 +2047,12 @@ def bvt33_ldg_n32k64_raw(
         return (w0, w1, w2, w3, w4, w5)
     elif cutlass.const_expr(r == RATE_350):
         if cutlass.const_expr(use_noalloc and evict_first):
-            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(sb_ptr + (l64 << Int64(4)), l2_policy)
-            w4, w5 = b33_ld_na_evict_v2_u32(sb_ptr + Int64(512) + (l64 << Int64(3)), l2_policy)
+            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(
+                sb_ptr + (l64 << Int64(4)), l2_policy
+            )
+            w4, w5 = b33_ld_na_evict_v2_u32(
+                sb_ptr + Int64(512) + (l64 << Int64(3)), l2_policy
+            )
             w6 = b33_ld_na_evict_u32(sb_ptr + Int64(768) + (l64 << Int64(2)), l2_policy)
         elif cutlass.const_expr(use_noalloc):
             w0, w1, w2, w3 = b33_ld_na_v4_u32(sb_ptr + (l64 << Int64(4)))
@@ -1964,8 +2065,12 @@ def bvt33_ldg_n32k64_raw(
         return (w0, w1, w2, w3, w4, w5, w6)
     else:
         if cutlass.const_expr(use_noalloc and evict_first):
-            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(sb_ptr + (l64 << Int64(4)), l2_policy)
-            w4, w5, w6, w7 = b33_ld_na_evict_v4_u32(sb_ptr + Int64(512) + (l64 << Int64(4)), l2_policy)
+            w0, w1, w2, w3 = b33_ld_na_evict_v4_u32(
+                sb_ptr + (l64 << Int64(4)), l2_policy
+            )
+            w4, w5, w6, w7 = b33_ld_na_evict_v4_u32(
+                sb_ptr + Int64(512) + (l64 << Int64(4)), l2_policy
+            )
         elif cutlass.const_expr(use_noalloc):
             w0, w1, w2, w3 = b33_ld_na_v4_u32(sb_ptr + (l64 << Int64(4)))
             w4, w5, w6, w7 = b33_ld_na_v4_u32(sb_ptr + Int64(512) + (l64 << Int64(4)))

@@ -48,7 +48,17 @@ import cuda.bindings.driver as cuda
 import cutlass
 import cutlass.cute as cute
 import torch
-from cutlass import BFloat16, Float32, Int32, Int64, Uint8, Uint16, Uint32, Uint64, const_expr
+from cutlass import (
+    BFloat16,
+    Float32,
+    Int32,
+    Int64,
+    Uint8,
+    Uint16,
+    Uint32,
+    Uint64,
+    const_expr,
+)
 from cutlass._mlir.dialects import llvm
 from cutlass.cutlass_dsl import T, dsl_user_op
 
@@ -512,8 +522,12 @@ def _bvt33_n32k64_dec_1row_loop(
     k64_step2 = k64_step + k64_step
     while k64 + k64_step < k64_end:
         k64_n = k64 + k64_step
-        raw0 = bvt33_ldg_n32k64_raw(base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False)
-        raw1 = bvt33_ldg_n32k64_raw(base_n32 + Int64(k64_n) * sb_bytes, lane, r_hi, l2_pol, True, False)
+        raw0 = bvt33_ldg_n32k64_raw(
+            base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False
+        )
+        raw1 = bvt33_ldg_n32k64_raw(
+            base_n32 + Int64(k64_n) * sb_bytes, lane, r_hi, l2_pol, True, False
+        )
         sl0_a, sl0_b = bvt33_halo_n32k64_const(raw0, lane, r_hi)
         # Stage 0: k64
         k32_a0 = (k64 << Int32(1)) - k32_base
@@ -523,10 +537,78 @@ def _bvt33_n32k64_dec_1row_loop(
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xba0)),
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xba0 + Int32(16))),
         )
-        acc0 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_a, s_lut, x0, x1, x2, x3, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa0, acc0)
-        acc1 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_a, s_lut, x0, x1, x2, x3, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa0, acc1)
-        acc2 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_a, s_lut, x0, x1, x2, x3, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa0, acc2)
-        acc3 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_a, s_lut, x0, x1, x2, x3, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa0, acc3)
+        acc0 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                0,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa0,
+            acc0,
+        )
+        acc1 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                1,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa0,
+            acc1,
+        )
+        acc2 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                2,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa0,
+            acc2,
+        )
+        acc3 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                3,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa0,
+            acc3,
+        )
         k32_b0 = k32_a0 + Int32(1)
         xbb0 = (k32_b0 << Int32(5)) + (t4 << Int32(2))
         sab0 = b33_ue8m0_to_f32(b3_ld_shared_u8(s_sf_u8 + Uint32(k32_b0)))
@@ -534,10 +616,78 @@ def _bvt33_n32k64_dec_1row_loop(
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xbb0)),
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xbb0 + Int32(16))),
         )
-        acc0 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_b, s_lut, x0, x1, x2, x3, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab0, acc0)
-        acc1 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_b, s_lut, x0, x1, x2, x3, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab0, acc1)
-        acc2 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_b, s_lut, x0, x1, x2, x3, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab0, acc2)
-        acc3 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl0_b, s_lut, x0, x1, x2, x3, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab0, acc3)
+        acc0 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab0,
+            acc0,
+        )
+        acc1 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab0,
+            acc1,
+        )
+        acc2 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab0,
+            acc2,
+        )
+        acc3 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl0_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab0,
+            acc3,
+        )
         # Stage 1: k64_n
         sl1_a, sl1_b = bvt33_halo_n32k64_const(raw1, lane, r_hi)
         k32_a1 = (k64_n << Int32(1)) - k32_base
@@ -547,10 +697,78 @@ def _bvt33_n32k64_dec_1row_loop(
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xba1)),
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xba1 + Int32(16))),
         )
-        acc0 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_a, s_lut, x0, x1, x2, x3, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa1, acc0)
-        acc1 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_a, s_lut, x0, x1, x2, x3, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa1, acc1)
-        acc2 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_a, s_lut, x0, x1, x2, x3, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa1, acc2)
-        acc3 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_a, s_lut, x0, x1, x2, x3, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa1, acc3)
+        acc0 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                0,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa1,
+            acc0,
+        )
+        acc1 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                1,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa1,
+            acc1,
+        )
+        acc2 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                2,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa1,
+            acc2,
+        )
+        acc3 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                3,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa1,
+            acc3,
+        )
         k32_b1 = k32_a1 + Int32(1)
         xbb1 = (k32_b1 << Int32(5)) + (t4 << Int32(2))
         sab1 = b33_ue8m0_to_f32(b3_ld_shared_u8(s_sf_u8 + Uint32(k32_b1)))
@@ -558,13 +776,83 @@ def _bvt33_n32k64_dec_1row_loop(
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xbb1)),
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xbb1 + Int32(16))),
         )
-        acc0 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_b, s_lut, x0, x1, x2, x3, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab1, acc0)
-        acc1 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_b, s_lut, x0, x1, x2, x3, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab1, acc1)
-        acc2 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_b, s_lut, x0, x1, x2, x3, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab1, acc2)
-        acc3 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl1_b, s_lut, x0, x1, x2, x3, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab1, acc3)
+        acc0 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab1,
+            acc0,
+        )
+        acc1 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab1,
+            acc1,
+        )
+        acc2 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab1,
+            acc2,
+        )
+        acc3 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl1_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab1,
+            acc3,
+        )
         k64 = k64 + k64_step2
     if k64 < k64_end:
-        sl_a, sl_b = bvt33_load_n32k64_const(base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False)
+        sl_a, sl_b = bvt33_load_n32k64_const(
+            base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False
+        )
         k32_a = (k64 << Int32(1)) - k32_base
         xba = (k32_a << Int32(5)) + (t4 << Int32(2))
         saa = b33_ue8m0_to_f32(b3_ld_shared_u8(s_sf_u8 + Uint32(k32_a)))
@@ -572,10 +860,78 @@ def _bvt33_n32k64_dec_1row_loop(
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xba)),
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xba + Int32(16))),
         )
-        acc0 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_a, s_lut, x0, x1, x2, x3, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa, acc0)
-        acc1 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_a, s_lut, x0, x1, x2, x3, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa, acc1)
-        acc2 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_a, s_lut, x0, x1, x2, x3, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa, acc2)
-        acc3 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_a, s_lut, x0, x1, x2, x3, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed), saa, acc3)
+        acc0 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                0,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa,
+            acc0,
+        )
+        acc1 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                1,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa,
+            acc1,
+        )
+        acc2 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                2,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa,
+            acc2,
+        )
+        acc3 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_a,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                3,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            saa,
+            acc3,
+        )
         k32_b = k32_a + Int32(1)
         xbb = (k32_b << Int32(5)) + (t4 << Int32(2))
         sab = b33_ue8m0_to_f32(b3_ld_shared_u8(s_sf_u8 + Uint32(k32_b)))
@@ -583,11 +939,84 @@ def _bvt33_n32k64_dec_1row_loop(
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xbb)),
             b3_ld_shared_u32(s_x_e4m3 + Uint32(xbb + Int32(16))),
         )
-        acc0 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_b, s_lut, x0, x1, x2, x3, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab, acc0)
-        acc1 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_b, s_lut, x0, x1, x2, x3, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab, acc1)
-        acc2 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_b, s_lut, x0, x1, x2, x3, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab, acc2)
-        acc3 = b33_fma_f32(bvt33_dot_n32k64_h2x4_ni(sl_b, s_lut, x0, x1, x2, x3, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed), sab, acc3)
-    return acc0 * Float32(32.0), acc1 * Float32(32.0), acc2 * Float32(32.0), acc3 * Float32(32.0)
+        acc0 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab,
+            acc0,
+        )
+        acc1 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab,
+            acc1,
+        )
+        acc2 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab,
+            acc2,
+        )
+        acc3 = b33_fma_f32(
+            bvt33_dot_n32k64_h2x4_ni(
+                sl_b,
+                s_lut,
+                x0,
+                x1,
+                x2,
+                x3,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            ),
+            sab,
+            acc3,
+        )
+    return (
+        acc0 * Float32(32.0),
+        acc1 * Float32(32.0),
+        acc2 * Float32(32.0),
+        acc3 * Float32(32.0),
+    )
 
 
 @cute.jit
@@ -611,17 +1040,101 @@ def _bvt33_n32k64_dec_1row_dispatch(
     a2 = Float32(0.0)
     a3 = Float32(0.0)
     if rate == Int32(0):
-        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(base_n32, s_x_e4m3, s_sf_u8, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(
+            base_n32,
+            s_x_e4m3,
+            s_sf_u8,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            0,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(1):
-        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(base_n32, s_x_e4m3, s_sf_u8, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 1, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(
+            base_n32,
+            s_x_e4m3,
+            s_sf_u8,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            1,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(3):
-        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(base_n32, s_x_e4m3, s_sf_u8, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 3, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(
+            base_n32,
+            s_x_e4m3,
+            s_sf_u8,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            3,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(5):
-        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(base_n32, s_x_e4m3, s_sf_u8, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 5, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(
+            base_n32,
+            s_x_e4m3,
+            s_sf_u8,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            5,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(6):
-        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(base_n32, s_x_e4m3, s_sf_u8, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 6, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(
+            base_n32,
+            s_x_e4m3,
+            s_sf_u8,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            6,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     else:
-        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(base_n32, s_x_e4m3, s_sf_u8, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 7, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_loop(
+            base_n32,
+            s_x_e4m3,
+            s_sf_u8,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            7,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     return a0, a1, a2, a3
 
 
@@ -661,16 +1174,24 @@ def _bvt33_n32k64_dec_2row_step(
         b3_ld_shared_u32(s_x1 + Uint32(xb)),
         b3_ld_shared_u32(s_x1 + Uint32(xb + Int32(16))),
     )
-    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(sl, s_lut, 0, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed)
+    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(
+        sl, s_lut, 0, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed
+    )
     a0 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, x0, x1, x2, x3), sa0, a0)
     b0 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, y0, y1, y2, y3), sa1, b0)
-    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(sl, s_lut, 1, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed)
+    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(
+        sl, s_lut, 1, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed
+    )
     a1 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, x0, x1, x2, x3), sa0, a1)
     b1 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, y0, y1, y2, y3), sa1, b1)
-    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(sl, s_lut, 2, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed)
+    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(
+        sl, s_lut, 2, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed
+    )
     a2 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, x0, x1, x2, x3), sa0, a2)
     b2 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, y0, y1, y2, y3), sa1, b2)
-    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(sl, s_lut, 3, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed)
+    p0, p1, p2, p3 = _bvt33_unpack_n32k64_4pairs_ni(
+        sl, s_lut, 3, rate, bb, lut_entries, sign_xor_mode, rate_s_bits_packed
+    )
     a3 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, x0, x1, x2, x3), sa0, a3)
     b3 = b33_fma_f32(b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, y0, y1, y2, y3), sa1, b3)
     return a0, a1, a2, a3, b0, b1, b2, b3
@@ -702,48 +1223,183 @@ def _bvt33_n32k64_dec_2row_loop(
     bb_hi = 16 if (k_step_hi & 1) != 0 else 0
     l2_pol = Uint64(0)
     k32_base = k64_base << Int32(1)
-    a0 = Float32(0.0); a1 = Float32(0.0); a2 = Float32(0.0); a3 = Float32(0.0)
-    b0 = Float32(0.0); b1 = Float32(0.0); b2 = Float32(0.0); b3 = Float32(0.0)
+    a0 = Float32(0.0)
+    a1 = Float32(0.0)
+    a2 = Float32(0.0)
+    a3 = Float32(0.0)
+    b0 = Float32(0.0)
+    b1 = Float32(0.0)
+    b2 = Float32(0.0)
+    b3 = Float32(0.0)
     k64 = k64_start
     k64_step2 = k64_step + k64_step
     while k64 + k64_step < k64_end:
         k64_n = k64 + k64_step
-        raw0 = bvt33_ldg_n32k64_raw(base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False)
-        raw1 = bvt33_ldg_n32k64_raw(base_n32 + Int64(k64_n) * sb_bytes, lane, r_hi, l2_pol, True, False)
+        raw0 = bvt33_ldg_n32k64_raw(
+            base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False
+        )
+        raw1 = bvt33_ldg_n32k64_raw(
+            base_n32 + Int64(k64_n) * sb_bytes, lane, r_hi, l2_pol, True, False
+        )
         sl0_a, sl0_b = bvt33_halo_n32k64_const(raw0, lane, r_hi)
         k32_a0 = (k64 << Int32(1)) - k32_base
         a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_step(
-            sl0_a, s_lut, s_x0, s_x1, s_sf0, s_sf1, k32_a0, t4,
-            a0, a1, a2, a3, b0, b1, b2, b3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed,
+            sl0_a,
+            s_lut,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            k32_a0,
+            t4,
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            r_hi,
+            0,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
         )
         a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_step(
-            sl0_b, s_lut, s_x0, s_x1, s_sf0, s_sf1, k32_a0 + Int32(1), t4,
-            a0, a1, a2, a3, b0, b1, b2, b3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed,
+            sl0_b,
+            s_lut,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            k32_a0 + Int32(1),
+            t4,
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            r_hi,
+            bb_hi,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
         )
         sl1_a, sl1_b = bvt33_halo_n32k64_const(raw1, lane, r_hi)
         k32_a1 = (k64_n << Int32(1)) - k32_base
         a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_step(
-            sl1_a, s_lut, s_x0, s_x1, s_sf0, s_sf1, k32_a1, t4,
-            a0, a1, a2, a3, b0, b1, b2, b3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed,
+            sl1_a,
+            s_lut,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            k32_a1,
+            t4,
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            r_hi,
+            0,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
         )
         a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_step(
-            sl1_b, s_lut, s_x0, s_x1, s_sf0, s_sf1, k32_a1 + Int32(1), t4,
-            a0, a1, a2, a3, b0, b1, b2, b3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed,
+            sl1_b,
+            s_lut,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            k32_a1 + Int32(1),
+            t4,
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            r_hi,
+            bb_hi,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
         )
         k64 = k64 + k64_step2
     if k64 < k64_end:
-        sl_a, sl_b = bvt33_load_n32k64_const(base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False)
+        sl_a, sl_b = bvt33_load_n32k64_const(
+            base_n32 + Int64(k64) * sb_bytes, lane, r_hi, l2_pol, True, False
+        )
         k32_a = (k64 << Int32(1)) - k32_base
         a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_step(
-            sl_a, s_lut, s_x0, s_x1, s_sf0, s_sf1, k32_a, t4,
-            a0, a1, a2, a3, b0, b1, b2, b3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed,
+            sl_a,
+            s_lut,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            k32_a,
+            t4,
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            r_hi,
+            0,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
         )
         a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_step(
-            sl_b, s_lut, s_x0, s_x1, s_sf0, s_sf1, k32_a + Int32(1), t4,
-            a0, a1, a2, a3, b0, b1, b2, b3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed,
+            sl_b,
+            s_lut,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            k32_a + Int32(1),
+            t4,
+            a0,
+            a1,
+            a2,
+            a3,
+            b0,
+            b1,
+            b2,
+            b3,
+            r_hi,
+            bb_hi,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
         )
     s32 = Float32(32.0)
-    return a0 * s32, a1 * s32, a2 * s32, a3 * s32, b0 * s32, b1 * s32, b2 * s32, b3 * s32
+    return (
+        a0 * s32,
+        a1 * s32,
+        a2 * s32,
+        a3 * s32,
+        b0 * s32,
+        b1 * s32,
+        b2 * s32,
+        b3 * s32,
+    )
 
 
 @cute.jit
@@ -764,20 +1420,122 @@ def _bvt33_n32k64_dec_2row_dispatch(
     sign_xor_mode: cutlass.Constexpr[str],
     rate_s_bits_packed: cutlass.Constexpr[int],
 ):
-    a0 = Float32(0.0); a1 = Float32(0.0); a2 = Float32(0.0); a3 = Float32(0.0)
-    b0 = Float32(0.0); b1 = Float32(0.0); b2 = Float32(0.0); b3 = Float32(0.0)
+    a0 = Float32(0.0)
+    a1 = Float32(0.0)
+    a2 = Float32(0.0)
+    a3 = Float32(0.0)
+    b0 = Float32(0.0)
+    b1 = Float32(0.0)
+    b2 = Float32(0.0)
+    b3 = Float32(0.0)
     if rate == Int32(0):
-        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(
+            base_n32,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            0,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(1):
-        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 1, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(
+            base_n32,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            1,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(3):
-        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 3, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(
+            base_n32,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            3,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(5):
-        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 5, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(
+            base_n32,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            5,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     elif rate == Int32(6):
-        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 6, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(
+            base_n32,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            6,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     else:
-        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_base, k64_start, k64_end, k64_step, lane, 7, lut_entries, sign_xor_mode, rate_s_bits_packed)
+        a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_loop(
+            base_n32,
+            s_x0,
+            s_x1,
+            s_sf0,
+            s_sf1,
+            s_lut,
+            k64_base,
+            k64_start,
+            k64_end,
+            k64_step,
+            lane,
+            7,
+            lut_entries,
+            sign_xor_mode,
+            rate_s_bits_packed,
+        )
     return a0, a1, a2, a3, b0, b1, b2, b3
 
 
@@ -988,145 +1746,646 @@ def _bvt33_fc1_4w_qmma_kloop(
         nxt = Int32(0) if stg == Int32(2) else (stg + Int32(1))
         if k128 + Int32(1) < k128_end:
             _bvt33_m16_stage_a_tok(
-                s_a, s_sfa, s_tok, packed_a_i64, scale_flat_i64, tid, nxt, k128 + Int32(1), hidden, 128
+                s_a,
+                s_sfa,
+                s_tok,
+                packed_a_i64,
+                scale_flat_i64,
+                tid,
+                nxt,
+                k128 + Int32(1),
+                hidden,
+                128,
             )
         if k128 + Int32(1) < k128_end:
             b3_cp_async_wait(1)
         else:
             b3_cp_async_wait(0)
         cute.arch.sync_threads()
-        sfa4 = b3_ld_shared_u32(s_sfa + Uint32((stg * Int32(16) + sfa_row_lane) << Int32(2)))
+        sfa4 = b3_ld_shared_u32(
+            s_sfa + Uint32((stg * Int32(16) + sfa_row_lane) << Int32(2))
+        )
         if const_expr(exact_n) or valid_n:
             k64_0 = k128 << Int32(1)
             sbg0 = row_g_safe + Int64(k64_0) * sb64
             if const_expr(pipe_g):
-                raw_u0 = bvt33_ldg_n32k64_raw(sbg0 + u_stride, lane, r_hi, l2_pol, True, False)
+                raw_u0 = bvt33_ldg_n32k64_raw(
+                    sbg0 + u_stride, lane, r_hi, l2_pol, True, False
+                )
                 slg_a, slg_b = bvt33_halo_n32k64_const(
                     tuple(cur_g[wi] for wi in range(n_words)), lane, r_hi
                 )
             else:
                 raw_g0 = bvt33_ldg_n32k64_raw(sbg0, lane, r_hi, l2_pol, True, False)
-                raw_u0 = bvt33_ldg_n32k64_raw(sbg0 + u_stride, lane, r_hi, l2_pol, True, False)
+                raw_u0 = bvt33_ldg_n32k64_raw(
+                    sbg0 + u_stride, lane, r_hi, l2_pol, True, False
+                )
                 slg_a, slg_b = bvt33_halo_n32k64_const(raw_g0, lane, r_hi)
             # ks=0: Gate0 & Up0
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(0) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(0) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slg_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slg_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slg_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slg_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slg_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slg_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slg_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slg_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
             out_g = b33_mma_4x_e4m3_sfb127(
-                g_acc[0], g_acc[1], g_acc[2], g_acc[3], g_acc[4], g_acc[5], g_acc[6], g_acc[7],
-                g_acc[8], g_acc[9], g_acc[10], g_acc[11], g_acc[12], g_acc[13], g_acc[14], g_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4,
+                g_acc[0],
+                g_acc[1],
+                g_acc[2],
+                g_acc[3],
+                g_acc[4],
+                g_acc[5],
+                g_acc[6],
+                g_acc[7],
+                g_acc[8],
+                g_acc[9],
+                g_acc[10],
+                g_acc[11],
+                g_acc[12],
+                g_acc[13],
+                g_acc[14],
+                g_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4,
             )
             for ii in cutlass.range_constexpr(16):
                 g_acc[ii] = out_g[ii]
             slu_a, slu_b = bvt33_halo_n32k64_const(raw_u0, lane, r_hi)
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slu_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slu_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slu_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slu_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slu_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slu_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slu_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slu_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
             out_u = b33_mma_4x_e4m3_sfb127(
-                u_acc[0], u_acc[1], u_acc[2], u_acc[3], u_acc[4], u_acc[5], u_acc[6], u_acc[7],
-                u_acc[8], u_acc[9], u_acc[10], u_acc[11], u_acc[12], u_acc[13], u_acc[14], u_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4,
+                u_acc[0],
+                u_acc[1],
+                u_acc[2],
+                u_acc[3],
+                u_acc[4],
+                u_acc[5],
+                u_acc[6],
+                u_acc[7],
+                u_acc[8],
+                u_acc[9],
+                u_acc[10],
+                u_acc[11],
+                u_acc[12],
+                u_acc[13],
+                u_acc[14],
+                u_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4,
             )
             for ii in cutlass.range_constexpr(16):
                 u_acc[ii] = out_u[ii]
             # ks=1: Gate0_b & Up0_b (prefetch Gate1 before Up0_b!)
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
             sfa1 = sfa4 >> Uint32(8)
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slg_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slg_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slg_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slg_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slg_b,
+                s_lut,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slg_b,
+                s_lut,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slg_b,
+                s_lut,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slg_b,
+                s_lut,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_g = b33_mma_4x_e4m3_sfb127(
-                g_acc[0], g_acc[1], g_acc[2], g_acc[3], g_acc[4], g_acc[5], g_acc[6], g_acc[7],
-                g_acc[8], g_acc[9], g_acc[10], g_acc[11], g_acc[12], g_acc[13], g_acc[14], g_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa1,
+                g_acc[0],
+                g_acc[1],
+                g_acc[2],
+                g_acc[3],
+                g_acc[4],
+                g_acc[5],
+                g_acc[6],
+                g_acc[7],
+                g_acc[8],
+                g_acc[9],
+                g_acc[10],
+                g_acc[11],
+                g_acc[12],
+                g_acc[13],
+                g_acc[14],
+                g_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa1,
             )
             for ii in cutlass.range_constexpr(16):
                 g_acc[ii] = out_g[ii]
             if const_expr(pipe_g):
-                raw_g1 = bvt33_ldg_n32k64_raw(row_g_safe + Int64(k64_0 + Int32(1)) * sb64, lane, r_hi, l2_pol, True, False)
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slu_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slu_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slu_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slu_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                raw_g1 = bvt33_ldg_n32k64_raw(
+                    row_g_safe + Int64(k64_0 + Int32(1)) * sb64,
+                    lane,
+                    r_hi,
+                    l2_pol,
+                    True,
+                    False,
+                )
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slu_b,
+                s_lut,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slu_b,
+                s_lut,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slu_b,
+                s_lut,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slu_b,
+                s_lut,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_u = b33_mma_4x_e4m3_sfb127(
-                u_acc[0], u_acc[1], u_acc[2], u_acc[3], u_acc[4], u_acc[5], u_acc[6], u_acc[7],
-                u_acc[8], u_acc[9], u_acc[10], u_acc[11], u_acc[12], u_acc[13], u_acc[14], u_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa1,
+                u_acc[0],
+                u_acc[1],
+                u_acc[2],
+                u_acc[3],
+                u_acc[4],
+                u_acc[5],
+                u_acc[6],
+                u_acc[7],
+                u_acc[8],
+                u_acc[9],
+                u_acc[10],
+                u_acc[11],
+                u_acc[12],
+                u_acc[13],
+                u_acc[14],
+                u_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa1,
             )
             for ii in cutlass.range_constexpr(16):
                 u_acc[ii] = out_u[ii]
             # ks=2: Gate1 & Up1 (prefetch Up1 before Gate1_a!)
             if const_expr(not pipe_g):
-                raw_g1 = bvt33_ldg_n32k64_raw(row_g_safe + Int64(k64_0 + Int32(1)) * sb64, lane, r_hi, l2_pol, True, False)
-            raw_u1 = bvt33_ldg_n32k64_raw(row_g_safe + Int64(k64_0 + Int32(1)) * sb64 + u_stride, lane, r_hi, l2_pol, True, False)
+                raw_g1 = bvt33_ldg_n32k64_raw(
+                    row_g_safe + Int64(k64_0 + Int32(1)) * sb64,
+                    lane,
+                    r_hi,
+                    l2_pol,
+                    True,
+                    False,
+                )
+            raw_u1 = bvt33_ldg_n32k64_raw(
+                row_g_safe + Int64(k64_0 + Int32(1)) * sb64 + u_stride,
+                lane,
+                r_hi,
+                l2_pol,
+                True,
+                False,
+            )
             slg1_a, slg1_b = bvt33_halo_n32k64_const(raw_g1, lane, r_hi)
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
             sfa2 = sfa4 >> Uint32(16)
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slg1_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slg1_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slg1_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slg1_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_a,
+                s_lut,
+                0,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_a,
+                s_lut,
+                1,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_a,
+                s_lut,
+                2,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_a,
+                s_lut,
+                3,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_g = b33_mma_4x_e4m3_sfb127(
-                g_acc[0], g_acc[1], g_acc[2], g_acc[3], g_acc[4], g_acc[5], g_acc[6], g_acc[7],
-                g_acc[8], g_acc[9], g_acc[10], g_acc[11], g_acc[12], g_acc[13], g_acc[14], g_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa2,
+                g_acc[0],
+                g_acc[1],
+                g_acc[2],
+                g_acc[3],
+                g_acc[4],
+                g_acc[5],
+                g_acc[6],
+                g_acc[7],
+                g_acc[8],
+                g_acc[9],
+                g_acc[10],
+                g_acc[11],
+                g_acc[12],
+                g_acc[13],
+                g_acc[14],
+                g_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa2,
             )
             for ii in cutlass.range_constexpr(16):
                 g_acc[ii] = out_g[ii]
             slu1_a, slu1_b = bvt33_halo_n32k64_const(raw_u1, lane, r_hi)
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slu1_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slu1_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slu1_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slu1_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_a,
+                s_lut,
+                0,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_a,
+                s_lut,
+                1,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_a,
+                s_lut,
+                2,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_a,
+                s_lut,
+                3,
+                r_hi,
+                0,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_u = b33_mma_4x_e4m3_sfb127(
-                u_acc[0], u_acc[1], u_acc[2], u_acc[3], u_acc[4], u_acc[5], u_acc[6], u_acc[7],
-                u_acc[8], u_acc[9], u_acc[10], u_acc[11], u_acc[12], u_acc[13], u_acc[14], u_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa2,
+                u_acc[0],
+                u_acc[1],
+                u_acc[2],
+                u_acc[3],
+                u_acc[4],
+                u_acc[5],
+                u_acc[6],
+                u_acc[7],
+                u_acc[8],
+                u_acc[9],
+                u_acc[10],
+                u_acc[11],
+                u_acc[12],
+                u_acc[13],
+                u_acc[14],
+                u_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa2,
             )
             for ii in cutlass.range_constexpr(16):
                 u_acc[ii] = out_u[ii]
             # ks=3: Gate1_b & Up1_b (prefetch next k128 Gate0 before Up1_b!)
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
             sfa3 = sfa4 >> Uint32(24)
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slg1_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slg1_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slg1_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slg1_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_b,
+                s_lut,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_b,
+                s_lut,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_b,
+                s_lut,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slg1_b,
+                s_lut,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_g = b33_mma_4x_e4m3_sfb127(
-                g_acc[0], g_acc[1], g_acc[2], g_acc[3], g_acc[4], g_acc[5], g_acc[6], g_acc[7],
-                g_acc[8], g_acc[9], g_acc[10], g_acc[11], g_acc[12], g_acc[13], g_acc[14], g_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa3,
+                g_acc[0],
+                g_acc[1],
+                g_acc[2],
+                g_acc[3],
+                g_acc[4],
+                g_acc[5],
+                g_acc[6],
+                g_acc[7],
+                g_acc[8],
+                g_acc[9],
+                g_acc[10],
+                g_acc[11],
+                g_acc[12],
+                g_acc[13],
+                g_acc[14],
+                g_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa3,
             )
             for ii in cutlass.range_constexpr(16):
                 g_acc[ii] = out_g[ii]
             if const_expr(pipe_g):
                 if k128 + Int32(1) < k128_end:
                     rg_nxt = bvt33_ldg_n32k64_raw(
-                        row_g_safe + Int64(k64_0 + Int32(2)) * sb64, lane, r_hi, l2_pol, True, False
+                        row_g_safe + Int64(k64_0 + Int32(2)) * sb64,
+                        lane,
+                        r_hi,
+                        l2_pol,
+                        True,
+                        False,
                     )
                     for wi in cutlass.range_constexpr(n_words):
                         cur_g[wi] = rg_nxt[wi]
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(slu1_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(slu1_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(slu1_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(slu1_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_b,
+                s_lut,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_b,
+                s_lut,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_b,
+                s_lut,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                slu1_b,
+                s_lut,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_u = b33_mma_4x_e4m3_sfb127(
-                u_acc[0], u_acc[1], u_acc[2], u_acc[3], u_acc[4], u_acc[5], u_acc[6], u_acc[7],
-                u_acc[8], u_acc[9], u_acc[10], u_acc[11], u_acc[12], u_acc[13], u_acc[14], u_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa3,
+                u_acc[0],
+                u_acc[1],
+                u_acc[2],
+                u_acc[3],
+                u_acc[4],
+                u_acc[5],
+                u_acc[6],
+                u_acc[7],
+                u_acc[8],
+                u_acc[9],
+                u_acc[10],
+                u_acc[11],
+                u_acc[12],
+                u_acc[13],
+                u_acc[14],
+                u_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa3,
             )
             for ii in cutlass.range_constexpr(16):
                 u_acc[ii] = out_u[ii]
@@ -1182,14 +2441,25 @@ def _bvt33_fc1_8w_qmma_kloop(
         nxt = Int32(0) if stg == Int32(2) else (stg + Int32(1))
         if k128 + Int32(1) < Int32(n_k128):
             _bvt33_m16_stage_a_tok(
-                s_a, s_sfa, s_tok, packed_a_i64, scale_flat_i64, tid, nxt, k128 + Int32(1), hidden, 256
+                s_a,
+                s_sfa,
+                s_tok,
+                packed_a_i64,
+                scale_flat_i64,
+                tid,
+                nxt,
+                k128 + Int32(1),
+                hidden,
+                256,
             )
         if k128 + Int32(1) < Int32(n_k128):
             b3_cp_async_wait(1)
         else:
             b3_cp_async_wait(0)
         cute.arch.sync_threads()
-        sfa4 = b3_ld_shared_u32(s_sfa + Uint32((stg * Int32(16) + sfa_row_lane) << Int32(2)))
+        sfa4 = b3_ld_shared_u32(
+            s_sfa + Uint32((stg * Int32(16) + sfa_row_lane) << Int32(2))
+        )
         if valid_n:
             k64_0 = k128 << Int32(1)
             if const_expr(use_prefetch):
@@ -1197,68 +2467,296 @@ def _bvt33_fc1_8w_qmma_kloop(
                     tuple(cur_raw[wi] for wi in range(n_words)), lane, r_hi
                 )
             else:
-                raw0 = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0) * sb64, lane, r_hi, l2_pol, True, False)
+                raw0 = bvt33_ldg_n32k64_raw(
+                    row_base + Int64(k64_0) * sb64, lane, r_hi, l2_pol, True, False
+                )
                 sl0_a, sl0_b = bvt33_halo_n32k64_const(raw0, lane, r_hi)
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(0) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(0) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
             out_d = b33_mma_4x_e4m3_sfb127(
-                acc[0], acc[1], acc[2], acc[3], acc[4], acc[5], acc[6], acc[7],
-                acc[8], acc[9], acc[10], acc[11], acc[12], acc[13], acc[14], acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4,
+                acc[0],
+                acc[1],
+                acc[2],
+                acc[3],
+                acc[4],
+                acc[5],
+                acc[6],
+                acc[7],
+                acc[8],
+                acc[9],
+                acc[10],
+                acc[11],
+                acc[12],
+                acc[13],
+                acc[14],
+                acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4,
             )
             for ii in cutlass.range_constexpr(16):
                 acc[ii] = out_d[ii]
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_b,
+                s_lut,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_b,
+                s_lut,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_b,
+                s_lut,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_b,
+                s_lut,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_d = b33_mma_4x_e4m3_sfb127(
-                acc[0], acc[1], acc[2], acc[3], acc[4], acc[5], acc[6], acc[7],
-                acc[8], acc[9], acc[10], acc[11], acc[12], acc[13], acc[14], acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(8),
+                acc[0],
+                acc[1],
+                acc[2],
+                acc[3],
+                acc[4],
+                acc[5],
+                acc[6],
+                acc[7],
+                acc[8],
+                acc[9],
+                acc[10],
+                acc[11],
+                acc[12],
+                acc[13],
+                acc[14],
+                acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4 >> Uint32(8),
             )
             for ii in cutlass.range_constexpr(16):
                 acc[ii] = out_d[ii]
-            raw1 = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(1)) * sb64, lane, r_hi, l2_pol, True, False)
+            raw1 = bvt33_ldg_n32k64_raw(
+                row_base + Int64(k64_0 + Int32(1)) * sb64,
+                lane,
+                r_hi,
+                l2_pol,
+                True,
+                False,
+            )
             sl1_a, sl1_b = bvt33_halo_n32k64_const(raw1, lane, r_hi)
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
             out_d = b33_mma_4x_e4m3_sfb127(
-                acc[0], acc[1], acc[2], acc[3], acc[4], acc[5], acc[6], acc[7],
-                acc[8], acc[9], acc[10], acc[11], acc[12], acc[13], acc[14], acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(16),
+                acc[0],
+                acc[1],
+                acc[2],
+                acc[3],
+                acc[4],
+                acc[5],
+                acc[6],
+                acc[7],
+                acc[8],
+                acc[9],
+                acc[10],
+                acc[11],
+                acc[12],
+                acc[13],
+                acc[14],
+                acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4 >> Uint32(16),
             )
             for ii in cutlass.range_constexpr(16):
                 acc[ii] = out_d[ii]
             if const_expr(use_prefetch):
                 if k128 + Int32(1) < Int32(n_k128):
-                    r_nxt = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(2)) * sb64, lane, r_hi, l2_pol, True, False)
+                    r_nxt = bvt33_ldg_n32k64_raw(
+                        row_base + Int64(k64_0 + Int32(2)) * sb64,
+                        lane,
+                        r_hi,
+                        l2_pol,
+                        True,
+                        False,
+                    )
                     for wi in cutlass.range_constexpr(n_words):
                         cur_raw[wi] = r_nxt[wi]
             a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
             )
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_b,
+                s_lut,
+                0,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_b,
+                s_lut,
+                1,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_b,
+                s_lut,
+                2,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                sl1_b,
+                s_lut,
+                3,
+                r_hi,
+                bb_hi,
+                lut_entries,
+                sign_xor_mode,
+                rate_s_bits_packed,
+            )
             out_d = b33_mma_4x_e4m3_sfb127(
-                acc[0], acc[1], acc[2], acc[3], acc[4], acc[5], acc[6], acc[7],
-                acc[8], acc[9], acc[10], acc[11], acc[12], acc[13], acc[14], acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(24),
+                acc[0],
+                acc[1],
+                acc[2],
+                acc[3],
+                acc[4],
+                acc[5],
+                acc[6],
+                acc[7],
+                acc[8],
+                acc[9],
+                acc[10],
+                acc[11],
+                acc[12],
+                acc[13],
+                acc[14],
+                acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4 >> Uint32(24),
             )
             for ii in cutlass.range_constexpr(16):
                 acc[ii] = out_d[ii]
@@ -1302,7 +2800,9 @@ def _bvt33_fc2_qmma_kloop(
     k_step_hi = N32K64_RATE_KSTEP[r_hi]
     bb_hi = 16 if (k_step_hi & 1) != 0 else 0
     l2_pol = Uint64(0)
-    row_base = w2_base_e + Int64(n32_w2) * Int64(n_k64) * sb64 if active_warp else w2_base_e
+    row_base = (
+        w2_base_e + Int64(n32_w2) * Int64(n_k64) * sb64 if active_warp else w2_base_e
+    )
     n_words = N32K64_RATE_SB_BYTES[r_hi] // 128
     use_prefetch = (r_hi <= 5) and (int(n_threads) == 128)
     if const_expr(use_prefetch):
@@ -1317,14 +2817,26 @@ def _bvt33_fc2_qmma_kloop(
         nxt = Int32(0) if stg == Int32(2) else (stg + Int32(1))
         if k128 + Int32(1) < Int32(n_k128):
             _bvt33_m16_stage_a_inter(
-                s_a, s_sfa, s_pair, inter_a_i64, inter_sf_i64, g_cnt, tid, nxt, k128 + Int32(1), inter_pad, n_threads
+                s_a,
+                s_sfa,
+                s_pair,
+                inter_a_i64,
+                inter_sf_i64,
+                g_cnt,
+                tid,
+                nxt,
+                k128 + Int32(1),
+                inter_pad,
+                n_threads,
             )
         if k128 + Int32(1) < Int32(n_k128):
             b3_cp_async_wait(1)
         else:
             b3_cp_async_wait(0)
         cute.arch.sync_threads()
-        sfa4 = b3_ld_shared_u32(s_sfa + Uint32((stg * Int32(16) + sfa_row_lane) << Int32(2)))
+        sfa4 = b3_ld_shared_u32(
+            s_sfa + Uint32((stg * Int32(16) + sfa_row_lane) << Int32(2))
+        )
         if active_warp:
             k64_0 = k128 << Int32(1)
             if const_expr(use_prefetch):
@@ -1332,125 +2844,605 @@ def _bvt33_fc2_qmma_kloop(
                     tuple(cur_raw[wi] for wi in range(n_words)), lane, r_hi
                 )
             else:
-                raw0 = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0) * sb64, lane, r_hi, l2_pol, True, False)
+                raw0 = bvt33_ldg_n32k64_raw(
+                    row_base + Int64(k64_0) * sb64, lane, r_hi, l2_pol, True, False
+                )
                 sl0_a, sl0_b = bvt33_halo_n32k64_const(raw0, lane, r_hi)
-            has_k64_1 = True if const_expr(exact_k128) else ((k64_0 + Int32(1)) < Int32(n_k64))
-            a0, a1, a2, a3 = b3_ldmatrix_x4(
-                s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(0) + ld_c_hi) ^ ld_swz) << Int32(4)))
+            has_k64_1 = (
+                True if const_expr(exact_k128) else ((k64_0 + Int32(1)) < Int32(n_k64))
             )
-            b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-            b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl0_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+            a0, a1, a2, a3 = b3_ldmatrix_x4(
+                s_a
+                + Uint32(
+                    (stg * Int32(16 * 128))
+                    + (ld_r * Int32(128))
+                    + (((Int32(0) + ld_c_hi) ^ ld_swz) << Int32(4))
+                )
+            )
+            b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
+            b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                sl0_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed
+            )
             out_d = b33_mma_4x_e4m3_sfb127(
-                d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4,
+                d_acc[0],
+                d_acc[1],
+                d_acc[2],
+                d_acc[3],
+                d_acc[4],
+                d_acc[5],
+                d_acc[6],
+                d_acc[7],
+                d_acc[8],
+                d_acc[9],
+                d_acc[10],
+                d_acc[11],
+                d_acc[12],
+                d_acc[13],
+                d_acc[14],
+                d_acc[15],
+                a0,
+                a1,
+                a2,
+                a3,
+                b00,
+                b01,
+                b10,
+                b11,
+                b20,
+                b21,
+                b30,
+                b31,
+                sfa4,
             )
             for ii in cutlass.range_constexpr(16):
                 d_acc[ii] = out_d[ii]
             if const_expr(exact_k128):
                 overlap_r1 = (r_hi <= 3) and (int(n_threads) == 128)
                 if const_expr(overlap_r1):
-                    raw1 = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(1)) * sb64, lane, r_hi, l2_pol, True, False)
+                    raw1 = bvt33_ldg_n32k64_raw(
+                        row_base + Int64(k64_0 + Int32(1)) * sb64,
+                        lane,
+                        r_hi,
+                        l2_pol,
+                        True,
+                        False,
+                    )
                 a0, a1, a2, a3 = b3_ldmatrix_x4(
-                    s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                    s_a
+                    + Uint32(
+                        (stg * Int32(16 * 128))
+                        + (ld_r * Int32(128))
+                        + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4))
+                    )
                 )
-                b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    0,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    1,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    2,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    3,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
                 out_d = b33_mma_4x_e4m3_sfb127(
-                    d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                    d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                    a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(8),
+                    d_acc[0],
+                    d_acc[1],
+                    d_acc[2],
+                    d_acc[3],
+                    d_acc[4],
+                    d_acc[5],
+                    d_acc[6],
+                    d_acc[7],
+                    d_acc[8],
+                    d_acc[9],
+                    d_acc[10],
+                    d_acc[11],
+                    d_acc[12],
+                    d_acc[13],
+                    d_acc[14],
+                    d_acc[15],
+                    a0,
+                    a1,
+                    a2,
+                    a3,
+                    b00,
+                    b01,
+                    b10,
+                    b11,
+                    b20,
+                    b21,
+                    b30,
+                    b31,
+                    sfa4 >> Uint32(8),
                 )
                 for ii in cutlass.range_constexpr(16):
                     d_acc[ii] = out_d[ii]
                 if const_expr(not overlap_r1):
-                    raw1 = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(1)) * sb64, lane, r_hi, l2_pol, True, False)
+                    raw1 = bvt33_ldg_n32k64_raw(
+                        row_base + Int64(k64_0 + Int32(1)) * sb64,
+                        lane,
+                        r_hi,
+                        l2_pol,
+                        True,
+                        False,
+                    )
                 sl1_a, sl1_b = bvt33_halo_n32k64_const(raw1, lane, r_hi)
                 a0, a1, a2, a3 = b3_ldmatrix_x4(
-                    s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                    s_a
+                    + Uint32(
+                        (stg * Int32(16 * 128))
+                        + (ld_r * Int32(128))
+                        + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4))
+                    )
                 )
-                b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_a,
+                    s_lut,
+                    0,
+                    r_hi,
+                    0,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_a,
+                    s_lut,
+                    1,
+                    r_hi,
+                    0,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_a,
+                    s_lut,
+                    2,
+                    r_hi,
+                    0,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_a,
+                    s_lut,
+                    3,
+                    r_hi,
+                    0,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
                 out_d = b33_mma_4x_e4m3_sfb127(
-                    d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                    d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                    a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(16),
+                    d_acc[0],
+                    d_acc[1],
+                    d_acc[2],
+                    d_acc[3],
+                    d_acc[4],
+                    d_acc[5],
+                    d_acc[6],
+                    d_acc[7],
+                    d_acc[8],
+                    d_acc[9],
+                    d_acc[10],
+                    d_acc[11],
+                    d_acc[12],
+                    d_acc[13],
+                    d_acc[14],
+                    d_acc[15],
+                    a0,
+                    a1,
+                    a2,
+                    a3,
+                    b00,
+                    b01,
+                    b10,
+                    b11,
+                    b20,
+                    b21,
+                    b30,
+                    b31,
+                    sfa4 >> Uint32(16),
                 )
                 for ii in cutlass.range_constexpr(16):
                     d_acc[ii] = out_d[ii]
                 if const_expr(use_prefetch):
                     if k128 + Int32(1) < Int32(n_k128):
-                        r_nxt = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(2)) * sb64, lane, r_hi, l2_pol, True, False)
+                        r_nxt = bvt33_ldg_n32k64_raw(
+                            row_base + Int64(k64_0 + Int32(2)) * sb64,
+                            lane,
+                            r_hi,
+                            l2_pol,
+                            True,
+                            False,
+                        )
                         for wi in cutlass.range_constexpr(n_words):
                             cur_raw[wi] = r_nxt[wi]
                 a0, a1, a2, a3 = b3_ldmatrix_x4(
-                    s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                    s_a
+                    + Uint32(
+                        (stg * Int32(16 * 128))
+                        + (ld_r * Int32(128))
+                        + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4))
+                    )
                 )
-                b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_b,
+                    s_lut,
+                    0,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_b,
+                    s_lut,
+                    1,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_b,
+                    s_lut,
+                    2,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                    sl1_b,
+                    s_lut,
+                    3,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
                 out_d = b33_mma_4x_e4m3_sfb127(
-                    d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                    d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                    a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(24),
+                    d_acc[0],
+                    d_acc[1],
+                    d_acc[2],
+                    d_acc[3],
+                    d_acc[4],
+                    d_acc[5],
+                    d_acc[6],
+                    d_acc[7],
+                    d_acc[8],
+                    d_acc[9],
+                    d_acc[10],
+                    d_acc[11],
+                    d_acc[12],
+                    d_acc[13],
+                    d_acc[14],
+                    d_acc[15],
+                    a0,
+                    a1,
+                    a2,
+                    a3,
+                    b00,
+                    b01,
+                    b10,
+                    b11,
+                    b20,
+                    b21,
+                    b30,
+                    b31,
+                    sfa4 >> Uint32(24),
                 )
                 for ii in cutlass.range_constexpr(16):
                     d_acc[ii] = out_d[ii]
             else:
                 a0, a1, a2, a3 = b3_ldmatrix_x4(
-                    s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                    s_a
+                    + Uint32(
+                        (stg * Int32(16 * 128))
+                        + (ld_r * Int32(128))
+                        + (((Int32(2) + ld_c_hi) ^ ld_swz) << Int32(4))
+                    )
                 )
-                b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl0_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    0,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    1,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    2,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
+                b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                    sl0_b,
+                    s_lut,
+                    3,
+                    r_hi,
+                    bb_hi,
+                    lut_entries,
+                    sign_xor_mode,
+                    rate_s_bits_packed,
+                )
                 out_d = b33_mma_4x_e4m3_sfb127(
-                    d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                    d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                    a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(8),
+                    d_acc[0],
+                    d_acc[1],
+                    d_acc[2],
+                    d_acc[3],
+                    d_acc[4],
+                    d_acc[5],
+                    d_acc[6],
+                    d_acc[7],
+                    d_acc[8],
+                    d_acc[9],
+                    d_acc[10],
+                    d_acc[11],
+                    d_acc[12],
+                    d_acc[13],
+                    d_acc[14],
+                    d_acc[15],
+                    a0,
+                    a1,
+                    a2,
+                    a3,
+                    b00,
+                    b01,
+                    b10,
+                    b11,
+                    b20,
+                    b21,
+                    b30,
+                    b31,
+                    sfa4 >> Uint32(8),
                 )
                 for ii in cutlass.range_constexpr(16):
                     d_acc[ii] = out_d[ii]
                 if has_k64_1:
-                    raw1 = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(1)) * sb64, lane, r_hi, l2_pol, True, False)
+                    raw1 = bvt33_ldg_n32k64_raw(
+                        row_base + Int64(k64_0 + Int32(1)) * sb64,
+                        lane,
+                        r_hi,
+                        l2_pol,
+                        True,
+                        False,
+                    )
                     sl1_a, sl1_b = bvt33_halo_n32k64_const(raw1, lane, r_hi)
                     if const_expr(use_prefetch):
                         if k128 + Int32(1) < Int32(n_k128):
-                            r_nxt = bvt33_ldg_n32k64_raw(row_base + Int64(k64_0 + Int32(2)) * sb64, lane, r_hi, l2_pol, True, False)
+                            r_nxt = bvt33_ldg_n32k64_raw(
+                                row_base + Int64(k64_0 + Int32(2)) * sb64,
+                                lane,
+                                r_hi,
+                                l2_pol,
+                                True,
+                                False,
+                            )
                             for wi in cutlass.range_constexpr(n_words):
                                 cur_raw[wi] = r_nxt[wi]
                     a0, a1, a2, a3 = b3_ldmatrix_x4(
-                        s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                        s_a
+                        + Uint32(
+                            (stg * Int32(16 * 128))
+                            + (ld_r * Int32(128))
+                            + (((Int32(4) + ld_c_hi) ^ ld_swz) << Int32(4))
+                        )
                     )
-                    b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 0, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                    b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 1, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                    b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 2, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                    b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl1_a, s_lut, 3, r_hi, 0, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                    b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_a,
+                        s_lut,
+                        0,
+                        r_hi,
+                        0,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
+                    b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_a,
+                        s_lut,
+                        1,
+                        r_hi,
+                        0,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
+                    b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_a,
+                        s_lut,
+                        2,
+                        r_hi,
+                        0,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
+                    b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_a,
+                        s_lut,
+                        3,
+                        r_hi,
+                        0,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
                     out_d = b33_mma_4x_e4m3_sfb127(
-                        d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                        d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                        a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(16),
+                        d_acc[0],
+                        d_acc[1],
+                        d_acc[2],
+                        d_acc[3],
+                        d_acc[4],
+                        d_acc[5],
+                        d_acc[6],
+                        d_acc[7],
+                        d_acc[8],
+                        d_acc[9],
+                        d_acc[10],
+                        d_acc[11],
+                        d_acc[12],
+                        d_acc[13],
+                        d_acc[14],
+                        d_acc[15],
+                        a0,
+                        a1,
+                        a2,
+                        a3,
+                        b00,
+                        b01,
+                        b10,
+                        b11,
+                        b20,
+                        b21,
+                        b30,
+                        b31,
+                        sfa4 >> Uint32(16),
                     )
                     for ii in cutlass.range_constexpr(16):
                         d_acc[ii] = out_d[ii]
                     a0, a1, a2, a3 = b3_ldmatrix_x4(
-                        s_a + Uint32((stg * Int32(16 * 128)) + (ld_r * Int32(128)) + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4)))
+                        s_a
+                        + Uint32(
+                            (stg * Int32(16 * 128))
+                            + (ld_r * Int32(128))
+                            + (((Int32(6) + ld_c_hi) ^ ld_swz) << Int32(4))
+                        )
                     )
-                    b00, b01 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 0, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                    b10, b11 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 1, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                    b20, b21 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 2, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
-                    b30, b31 = bvt33_unpack_n32k64_qmma_ni(sl1_b, s_lut, 3, r_hi, bb_hi, lut_entries, sign_xor_mode, rate_s_bits_packed)
+                    b00, b01 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_b,
+                        s_lut,
+                        0,
+                        r_hi,
+                        bb_hi,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
+                    b10, b11 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_b,
+                        s_lut,
+                        1,
+                        r_hi,
+                        bb_hi,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
+                    b20, b21 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_b,
+                        s_lut,
+                        2,
+                        r_hi,
+                        bb_hi,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
+                    b30, b31 = bvt33_unpack_n32k64_qmma_ni(
+                        sl1_b,
+                        s_lut,
+                        3,
+                        r_hi,
+                        bb_hi,
+                        lut_entries,
+                        sign_xor_mode,
+                        rate_s_bits_packed,
+                    )
                     out_d = b33_mma_4x_e4m3_sfb127(
-                        d_acc[0], d_acc[1], d_acc[2], d_acc[3], d_acc[4], d_acc[5], d_acc[6], d_acc[7],
-                        d_acc[8], d_acc[9], d_acc[10], d_acc[11], d_acc[12], d_acc[13], d_acc[14], d_acc[15],
-                        a0, a1, a2, a3, b00, b01, b10, b11, b20, b21, b30, b31, sfa4 >> Uint32(24),
+                        d_acc[0],
+                        d_acc[1],
+                        d_acc[2],
+                        d_acc[3],
+                        d_acc[4],
+                        d_acc[5],
+                        d_acc[6],
+                        d_acc[7],
+                        d_acc[8],
+                        d_acc[9],
+                        d_acc[10],
+                        d_acc[11],
+                        d_acc[12],
+                        d_acc[13],
+                        d_acc[14],
+                        d_acc[15],
+                        a0,
+                        a1,
+                        a2,
+                        a3,
+                        b00,
+                        b01,
+                        b10,
+                        b11,
+                        b20,
+                        b21,
+                        b30,
+                        b31,
+                        sfa4 >> Uint32(24),
                     )
                     for ii in cutlass.range_constexpr(16):
                         d_acc[ii] = out_d[ii]
@@ -1783,7 +3775,9 @@ def compute_bvt33_decode_scratch_layout(
         )
     )
     sh_fc1_splitk_flags_off = alloc(sh_n_blocks * 128)
-    fc1_splitk_slots = max(_BVT33_FC1_SPLITK_BUF_SLOTS, max_pairs * n_n128) if fc1_sk > 1 else 1
+    fc1_splitk_slots = (
+        max(_BVT33_FC1_SPLITK_BUF_SLOTS, max_pairs * n_n128) if fc1_sk > 1 else 1
+    )
     fc1_splitk_flags_off = alloc(fc1_splitk_slots * 128)
     fc2_tile_arrive_off = alloc(num_tiles * 128)
     mlp_tile_pushed_off = alloc((num_tiles + 4) * 128)
@@ -2196,7 +4190,9 @@ class Bvt33DecodeLayerKernel:
         if self.is_small_m:
             fc1_2row_need = 2 * self.hidden_size + 2560
             fc2_2row_need = 2 * self.inter_local + 1536
-            cand_2row = max(15360, fc1_2row_need, fc2_2row_need, lpt_bytes, wo_partials_bytes)
+            cand_2row = max(
+                15360, fc1_2row_need, fc2_2row_need, lpt_bytes, wo_partials_bytes
+            )
             cand_2row = ((cand_2row + 255) // 256) * 256
             if cand_2row + _BVT33_LUT_BYTES + 1280 <= self.smem_limit:
                 self.can_dual_row_fc1 = True
@@ -2204,7 +4200,7 @@ class Bvt33DecodeLayerKernel:
                 self.work_smem_limit = cand_2row
             else:
                 self.can_dual_row_fc1 = False
-                self.can_dual_row_fc2 = (fc2_2row_need <= 15360)
+                self.can_dual_row_fc2 = fc2_2row_need <= 15360
                 fc1_1row_need = self.hidden_size + 2560
                 cand_1row = max(15360, fc1_1row_need, lpt_bytes, wo_partials_bytes)
                 self.work_smem_limit = ((cand_1row + 255) // 256) * 256
@@ -2327,7 +4323,11 @@ class Bvt33DecodeLayerKernel:
             if const_expr(self.can_dual_row_fc1)
             else cutlass.Boolean(False)
         )
-        use_splitk = (eff_fc1_sk > Int32(1)) if const_expr(self.fc1_max_split_k > 1) else cutlass.Boolean(False)
+        use_splitk = (
+            (eff_fc1_sk > Int32(1))
+            if const_expr(self.fc1_max_split_k > 1)
+            else cutlass.Boolean(False)
+        )
 
         if use_direct_1:
             k64_b = (k_sp * n_k64) // eff_fc1_sk if use_splitk else Int32(0)
@@ -2340,13 +4340,19 @@ class Bvt33DecodeLayerKernel:
             s_part = s_sf0 + Uint32(((chunk_k32 + Int32(15)) // Int32(16)) * Int32(16))
             tok0 = b3_ld_shared_i32(Uint32(tok_ids_smem))
             n_v4 = chunk_bytes >> Int32(4)
-            src_x0 = a_i64 + Int64(tok0) * Int64(self.hidden_size) + Int64(k64_b << Int32(6))
+            src_x0 = (
+                a_i64 + Int64(tok0) * Int64(self.hidden_size) + Int64(k64_b << Int32(6))
+            )
             vi = tid
             while vi < n_v4:
                 v0, v1, v2, v3 = b33_ld_nc_v4_u32(src_x0 + Int64(vi) * Int64(16))
                 b33_st_shared_v4_u32(s_x0 + Uint32(vi << Int32(4)), v0, v1, v2, v3)
                 vi += Int32(128)
-            src_sf0 = sf_i64 + Int64(tok0) * Int64(self.hidden_size // 32) + Int64(k64_b << Int32(1))
+            src_sf0 = (
+                sf_i64
+                + Int64(tok0) * Int64(self.hidden_size // 32)
+                + Int64(k64_b << Int32(1))
+            )
             si = tid
             while si < chunk_k32:
                 b3_st_shared_u8(s_sf0 + Uint32(si), b3_ld_nc_u8(src_sf0 + Int64(si)))
@@ -2360,51 +4366,117 @@ class Bvt33DecodeLayerKernel:
                 is_up_w = (warp >> Int32(1)) if is_tail64 else gu_i
                 n32_loc = (warp & Int32(1)) if is_tail64 else warp
                 n32_abs = nt128 * Int32(4) + n32_loc
-                base_n32 = w1_base_e + Int64(n32_abs) * sb64_stride + (u_stride if is_up_w != Int32(0) else Int64(0))
-                a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_dispatch(
-                    base_n32, s_x0, s_sf0, s_lut, k64_b, k64_b, k64_e, Int32(1), lane,
-                    rate, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed,
+                base_n32 = (
+                    w1_base_e
+                    + Int64(n32_abs) * sb64_stride
+                    + (u_stride if is_up_w != Int32(0) else Int64(0))
                 )
-                a0 = a0 + b3_shfl_xor_f32(a0, 1); a0 = a0 + b3_shfl_xor_f32(a0, 2)
-                a1 = a1 + b3_shfl_xor_f32(a1, 1); a1 = a1 + b3_shfl_xor_f32(a1, 2)
-                a2 = a2 + b3_shfl_xor_f32(a2, 1); a2 = a2 + b3_shfl_xor_f32(a2, 2)
-                a3 = a3 + b3_shfl_xor_f32(a3, 1); a3 = a3 + b3_shfl_xor_f32(a3, 2)
+                a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_dispatch(
+                    base_n32,
+                    s_x0,
+                    s_sf0,
+                    s_lut,
+                    k64_b,
+                    k64_b,
+                    k64_e,
+                    Int32(1),
+                    lane,
+                    rate,
+                    self.lut_entries,
+                    self.sign_xor_mode,
+                    self.rate_s_bits_packed,
+                )
+                a0 = a0 + b3_shfl_xor_f32(a0, 1)
+                a0 = a0 + b3_shfl_xor_f32(a0, 2)
+                a1 = a1 + b3_shfl_xor_f32(a1, 1)
+                a1 = a1 + b3_shfl_xor_f32(a1, 2)
+                a2 = a2 + b3_shfl_xor_f32(a2, 1)
+                a2 = a2 + b3_shfl_xor_f32(a2, 2)
+                a3 = a3 + b3_shfl_xor_f32(a3, 1)
+                a3 = a3 + b3_shfl_xor_f32(a3, 2)
                 if t4 == Int32(0):
-                    p_off = (Int32(128) if is_up_w != Int32(0) else Int32(0)) + n32_loc * Int32(32) + r_in_8
+                    p_off = (
+                        (Int32(128) if is_up_w != Int32(0) else Int32(0))
+                        + n32_loc * Int32(32)
+                        + r_in_8
+                    )
                     b3_st_shared_f32(s_part + Uint32(p_off << Int32(2)), a0)
-                    b3_st_shared_f32(s_part + Uint32((p_off + Int32(8)) << Int32(2)), a1)
-                    b3_st_shared_f32(s_part + Uint32((p_off + Int32(16)) << Int32(2)), a2)
-                    b3_st_shared_f32(s_part + Uint32((p_off + Int32(24)) << Int32(2)), a3)
+                    b3_st_shared_f32(
+                        s_part + Uint32((p_off + Int32(8)) << Int32(2)), a1
+                    )
+                    b3_st_shared_f32(
+                        s_part + Uint32((p_off + Int32(16)) << Int32(2)), a2
+                    )
+                    b3_st_shared_f32(
+                        s_part + Uint32((p_off + Int32(24)) << Int32(2)), a3
+                    )
                 gu_i += Int32(1)
             if is_tail64 and tid < Int32(64):
-                b3_st_shared_f32(s_part + Uint32((Int32(64) + tid) << Int32(2)), Float32(0.0))
-                b3_st_shared_f32(s_part + Uint32((Int32(192) + tid) << Int32(2)), Float32(0.0))
+                b3_st_shared_f32(
+                    s_part + Uint32((Int32(64) + tid) << Int32(2)), Float32(0.0)
+                )
+                b3_st_shared_f32(
+                    s_part + Uint32((Int32(192) + tid) << Int32(2)), Float32(0.0)
+                )
             cute.arch.sync_threads()
 
             if not use_splitk:
                 if warp == Int32(0):
                     col = lane << Int32(2)
-                    g0, g1, g2, g3 = b3_ld_shared_v4_f32(s_part + Uint32(col << Int32(2)))
-                    u0, u1, u2, u3 = b3_ld_shared_v4_f32(s_part + Uint32((Int32(128) + col) << Int32(2)))
-                    c_ok = True if const_expr(exact_n128) else (((nt128 << Int32(7)) + col) < Int32(self.inter_local))
-                    v0 = Float32(0.0); v1 = Float32(0.0); v2 = Float32(0.0); v3 = Float32(0.0)
+                    g0, g1, g2, g3 = b3_ld_shared_v4_f32(
+                        s_part + Uint32(col << Int32(2))
+                    )
+                    u0, u1, u2, u3 = b3_ld_shared_v4_f32(
+                        s_part + Uint32((Int32(128) + col) << Int32(2))
+                    )
+                    c_ok = (
+                        True
+                        if const_expr(exact_n128)
+                        else (((nt128 << Int32(7)) + col) < Int32(self.inter_local))
+                    )
+                    v0 = Float32(0.0)
+                    v1 = Float32(0.0)
+                    v2 = Float32(0.0)
+                    v3 = Float32(0.0)
                     if const_expr(exact_n128) or c_ok:
                         sg0 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col) * Int64(2))
-                        sg1 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(1)) * Int64(2))
-                        sg2 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(2)) * Int64(2))
-                        sg3 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(3)) * Int64(2))
+                        sg1 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(col + Int32(1)) * Int64(2)
+                        )
+                        sg2 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(col + Int32(2)) * Int64(2)
+                        )
+                        sg3 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(col + Int32(3)) * Int64(2)
+                        )
                         su0 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col) * Int64(2))
-                        su1 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(1)) * Int64(2))
-                        su2 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(2)) * Int64(2))
-                        su3 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(3)) * Int64(2))
+                        su1 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(col + Int32(1)) * Int64(2)
+                        )
+                        su2 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(col + Int32(2)) * Int64(2)
+                        )
+                        su3 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(col + Int32(3)) * Int64(2)
+                        )
                         v0 = b3_act_gated(g0 * sg0, u0 * su0, "silu", self.swiglu_limit)
                         v1 = b3_act_gated(g1 * sg1, u1 * su1, "silu", self.swiglu_limit)
                         v2 = b3_act_gated(g2 * sg2, u2 * su2, "silu", self.swiglu_limit)
                         v3 = b3_act_gated(g3 * sg3, u3 * su3, "silu", self.swiglu_limit)
                     pair0 = b3_ld_shared_i32(Uint32(pair_ids_smem))
                     _bvt33_fc1_finish_row_warp(
-                        v0, v1, v2, v3, pair0, nt128, lane, ia_i64, isf_i64,
-                        inter_local=self.inter_local, inter_pad=self.inter_pad, apply_h128_mid=self.apply_h128_mid,
+                        v0,
+                        v1,
+                        v2,
+                        v3,
+                        pair0,
+                        nt128,
+                        lane,
+                        ia_i64,
+                        isf_i64,
+                        inter_local=self.inter_local,
+                        inter_pad=self.inter_pad,
+                        apply_h128_mid=self.apply_h128_mid,
                     )
                 if tid == Int32(0):
                     smem_flag[0] = Int32(1)
@@ -2415,7 +4487,9 @@ class Bvt33DecodeLayerKernel:
                     + Int64(k_sp)
                 ) * Int64(256 * 4)
                 if tid < Int32(64):
-                    q0, q1, q2, q3 = b3_ld_shared_v4_f32(s_part + Uint32(tid << Int32(4)))
+                    q0, q1, q2, q3 = b3_ld_shared_v4_f32(
+                        s_part + Uint32(tid << Int32(4))
+                    )
                     _st_global_v4_f32(dst_slot + Int64(tid) * Int64(16), q0, q1, q2, q3)
                 cute.arch.sync_threads()
 
@@ -2435,8 +4509,12 @@ class Bvt33DecodeLayerKernel:
             tok0 = b3_ld_shared_i32(Uint32(tok_ids_smem))
             tok1 = b3_ld_shared_i32(Uint32(tok_ids_smem + Int32(4)))
             n_v4 = chunk_bytes >> Int32(4)
-            src_x0 = a_i64 + Int64(tok0) * Int64(self.hidden_size) + Int64(k64_b << Int32(6))
-            src_x1 = a_i64 + Int64(tok1) * Int64(self.hidden_size) + Int64(k64_b << Int32(6))
+            src_x0 = (
+                a_i64 + Int64(tok0) * Int64(self.hidden_size) + Int64(k64_b << Int32(6))
+            )
+            src_x1 = (
+                a_i64 + Int64(tok1) * Int64(self.hidden_size) + Int64(k64_b << Int32(6))
+            )
             vi = tid
             while vi < n_v4:
                 v0, v1, v2, v3 = b33_ld_nc_v4_u32(src_x0 + Int64(vi) * Int64(16))
@@ -2444,8 +4522,16 @@ class Bvt33DecodeLayerKernel:
                 w0, w1, w2, w3 = b33_ld_nc_v4_u32(src_x1 + Int64(vi) * Int64(16))
                 b33_st_shared_v4_u32(s_x1 + Uint32(vi << Int32(4)), w0, w1, w2, w3)
                 vi += Int32(128)
-            src_sf0 = sf_i64 + Int64(tok0) * Int64(self.hidden_size // 32) + Int64(k64_b << Int32(1))
-            src_sf1 = sf_i64 + Int64(tok1) * Int64(self.hidden_size // 32) + Int64(k64_b << Int32(1))
+            src_sf0 = (
+                sf_i64
+                + Int64(tok0) * Int64(self.hidden_size // 32)
+                + Int64(k64_b << Int32(1))
+            )
+            src_sf1 = (
+                sf_i64
+                + Int64(tok1) * Int64(self.hidden_size // 32)
+                + Int64(k64_b << Int32(1))
+            )
             si = tid
             while si < chunk_k32:
                 b3_st_shared_u8(s_sf0 + Uint32(si), b3_ld_nc_u8(src_sf0 + Int64(si)))
@@ -2460,21 +4546,50 @@ class Bvt33DecodeLayerKernel:
                 is_up_w = (warp >> Int32(1)) if is_tail64 else gu_i
                 n32_loc = (warp & Int32(1)) if is_tail64 else warp
                 n32_abs = nt128 * Int32(4) + n32_loc
-                base_n32 = w1_base_e + Int64(n32_abs) * sb64_stride + (u_stride if is_up_w != Int32(0) else Int64(0))
-                a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_dispatch(
-                    base_n32, s_x0, s_x1, s_sf0, s_sf1, s_lut, k64_b, k64_b, k64_e, Int32(1), lane,
-                    rate, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed,
+                base_n32 = (
+                    w1_base_e
+                    + Int64(n32_abs) * sb64_stride
+                    + (u_stride if is_up_w != Int32(0) else Int64(0))
                 )
-                a0 = a0 + b3_shfl_xor_f32(a0, 1); a0 = a0 + b3_shfl_xor_f32(a0, 2)
-                a1 = a1 + b3_shfl_xor_f32(a1, 1); a1 = a1 + b3_shfl_xor_f32(a1, 2)
-                a2 = a2 + b3_shfl_xor_f32(a2, 1); a2 = a2 + b3_shfl_xor_f32(a2, 2)
-                a3 = a3 + b3_shfl_xor_f32(a3, 1); a3 = a3 + b3_shfl_xor_f32(a3, 2)
-                b0 = b0 + b3_shfl_xor_f32(b0, 1); b0 = b0 + b3_shfl_xor_f32(b0, 2)
-                b1 = b1 + b3_shfl_xor_f32(b1, 1); b1 = b1 + b3_shfl_xor_f32(b1, 2)
-                b2 = b2 + b3_shfl_xor_f32(b2, 1); b2 = b2 + b3_shfl_xor_f32(b2, 2)
-                b3 = b3 + b3_shfl_xor_f32(b3, 1); b3 = b3 + b3_shfl_xor_f32(b3, 2)
+                a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_dispatch(
+                    base_n32,
+                    s_x0,
+                    s_x1,
+                    s_sf0,
+                    s_sf1,
+                    s_lut,
+                    k64_b,
+                    k64_b,
+                    k64_e,
+                    Int32(1),
+                    lane,
+                    rate,
+                    self.lut_entries,
+                    self.sign_xor_mode,
+                    self.rate_s_bits_packed,
+                )
+                a0 = a0 + b3_shfl_xor_f32(a0, 1)
+                a0 = a0 + b3_shfl_xor_f32(a0, 2)
+                a1 = a1 + b3_shfl_xor_f32(a1, 1)
+                a1 = a1 + b3_shfl_xor_f32(a1, 2)
+                a2 = a2 + b3_shfl_xor_f32(a2, 1)
+                a2 = a2 + b3_shfl_xor_f32(a2, 2)
+                a3 = a3 + b3_shfl_xor_f32(a3, 1)
+                a3 = a3 + b3_shfl_xor_f32(a3, 2)
+                b0 = b0 + b3_shfl_xor_f32(b0, 1)
+                b0 = b0 + b3_shfl_xor_f32(b0, 2)
+                b1 = b1 + b3_shfl_xor_f32(b1, 1)
+                b1 = b1 + b3_shfl_xor_f32(b1, 2)
+                b2 = b2 + b3_shfl_xor_f32(b2, 1)
+                b2 = b2 + b3_shfl_xor_f32(b2, 2)
+                b3 = b3 + b3_shfl_xor_f32(b3, 1)
+                b3 = b3 + b3_shfl_xor_f32(b3, 2)
                 if t4 == Int32(0):
-                    p0 = (Int32(128) if is_up_w != Int32(0) else Int32(0)) + n32_loc * Int32(32) + r_in_8
+                    p0 = (
+                        (Int32(128) if is_up_w != Int32(0) else Int32(0))
+                        + n32_loc * Int32(32)
+                        + r_in_8
+                    )
                     b3_st_shared_f32(s_part + Uint32(p0 << Int32(2)), a0)
                     b3_st_shared_f32(s_part + Uint32((p0 + Int32(8)) << Int32(2)), a1)
                     b3_st_shared_f32(s_part + Uint32((p0 + Int32(16)) << Int32(2)), a2)
@@ -2486,37 +4601,80 @@ class Bvt33DecodeLayerKernel:
                     b3_st_shared_f32(s_part + Uint32((p1 + Int32(24)) << Int32(2)), b3)
                 gu_i += Int32(1)
             if is_tail64 and tid < Int32(64):
-                b3_st_shared_f32(s_part + Uint32((Int32(64) + tid) << Int32(2)), Float32(0.0))
-                b3_st_shared_f32(s_part + Uint32((Int32(192) + tid) << Int32(2)), Float32(0.0))
-                b3_st_shared_f32(s_part + Uint32((Int32(320) + tid) << Int32(2)), Float32(0.0))
-                b3_st_shared_f32(s_part + Uint32((Int32(448) + tid) << Int32(2)), Float32(0.0))
+                b3_st_shared_f32(
+                    s_part + Uint32((Int32(64) + tid) << Int32(2)), Float32(0.0)
+                )
+                b3_st_shared_f32(
+                    s_part + Uint32((Int32(192) + tid) << Int32(2)), Float32(0.0)
+                )
+                b3_st_shared_f32(
+                    s_part + Uint32((Int32(320) + tid) << Int32(2)), Float32(0.0)
+                )
+                b3_st_shared_f32(
+                    s_part + Uint32((Int32(448) + tid) << Int32(2)), Float32(0.0)
+                )
             cute.arch.sync_threads()
 
             if not use_splitk:
                 if warp < Int32(2):
                     col = lane << Int32(2)
                     r_off = warp * Int32(256)
-                    g0, g1, g2, g3 = b3_ld_shared_v4_f32(s_part + Uint32((r_off + col) << Int32(2)))
-                    u0, u1, u2, u3 = b3_ld_shared_v4_f32(s_part + Uint32((r_off + Int32(128) + col) << Int32(2)))
-                    c_ok = True if const_expr(exact_n128) else (((nt128 << Int32(7)) + col) < Int32(self.inter_local))
-                    v0 = Float32(0.0); v1 = Float32(0.0); v2 = Float32(0.0); v3 = Float32(0.0)
+                    g0, g1, g2, g3 = b3_ld_shared_v4_f32(
+                        s_part + Uint32((r_off + col) << Int32(2))
+                    )
+                    u0, u1, u2, u3 = b3_ld_shared_v4_f32(
+                        s_part + Uint32((r_off + Int32(128) + col) << Int32(2))
+                    )
+                    c_ok = (
+                        True
+                        if const_expr(exact_n128)
+                        else (((nt128 << Int32(7)) + col) < Int32(self.inter_local))
+                    )
+                    v0 = Float32(0.0)
+                    v1 = Float32(0.0)
+                    v2 = Float32(0.0)
+                    v3 = Float32(0.0)
                     if const_expr(exact_n128) or c_ok:
                         sg0 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col) * Int64(2))
-                        sg1 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(1)) * Int64(2))
-                        sg2 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(2)) * Int64(2))
-                        sg3 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(3)) * Int64(2))
+                        sg1 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(col + Int32(1)) * Int64(2)
+                        )
+                        sg2 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(col + Int32(2)) * Int64(2)
+                        )
+                        sg3 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(col + Int32(3)) * Int64(2)
+                        )
                         su0 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col) * Int64(2))
-                        su1 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(1)) * Int64(2))
-                        su2 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(2)) * Int64(2))
-                        su3 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(3)) * Int64(2))
+                        su1 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(col + Int32(1)) * Int64(2)
+                        )
+                        su2 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(col + Int32(2)) * Int64(2)
+                        )
+                        su3 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(col + Int32(3)) * Int64(2)
+                        )
                         v0 = b3_act_gated(g0 * sg0, u0 * su0, "silu", self.swiglu_limit)
                         v1 = b3_act_gated(g1 * sg1, u1 * su1, "silu", self.swiglu_limit)
                         v2 = b3_act_gated(g2 * sg2, u2 * su2, "silu", self.swiglu_limit)
                         v3 = b3_act_gated(g3 * sg3, u3 * su3, "silu", self.swiglu_limit)
-                    pair_r = b3_ld_shared_i32(Uint32(pair_ids_smem + (warp << Int32(2))))
+                    pair_r = b3_ld_shared_i32(
+                        Uint32(pair_ids_smem + (warp << Int32(2)))
+                    )
                     _bvt33_fc1_finish_row_warp(
-                        v0, v1, v2, v3, pair_r, nt128, lane, ia_i64, isf_i64,
-                        inter_local=self.inter_local, inter_pad=self.inter_pad, apply_h128_mid=self.apply_h128_mid,
+                        v0,
+                        v1,
+                        v2,
+                        v3,
+                        pair_r,
+                        nt128,
+                        lane,
+                        ia_i64,
+                        isf_i64,
+                        inter_local=self.inter_local,
+                        inter_pad=self.inter_pad,
+                        apply_h128_mid=self.apply_h128_mid,
                     )
                 if tid == Int32(0):
                     smem_flag[0] = Int32(1)
@@ -2540,7 +4698,9 @@ class Bvt33DecodeLayerKernel:
             sfa_row_lane = (lane >> Int32(2)) + ((lane & Int32(1)) << Int32(3))
             n_k128 = Int32(self.n_k128_fc1)
             k128_b = (k_sp * n_k128) // eff_fc1_sk if use_splitk else Int32(0)
-            k128_e = ((k_sp + Int32(1)) * n_k128) // eff_fc1_sk if use_splitk else n_k128
+            k128_e = (
+                ((k_sp + Int32(1)) * n_k128) // eff_fc1_sk if use_splitk else n_k128
+            )
             g_acc = cute.make_rmem_tensor((16,), Float32)
             u_acc = cute.make_rmem_tensor((16,), Float32)
             for ii in cutlass.range_constexpr(16):
@@ -2548,21 +4708,180 @@ class Bvt33DecodeLayerKernel:
                 u_acc[ii] = Float32(0.0)
             if k128_b < k128_e:
                 _bvt33_m16_stage_a_tok(
-                    s_a, s_sfa, Uint32(tok_ids_smem), a_i64, sf_i64, tid, Int32(0), k128_b, self.hidden_size, 128
+                    s_a,
+                    s_sfa,
+                    Uint32(tok_ids_smem),
+                    a_i64,
+                    sf_i64,
+                    tid,
+                    Int32(0),
+                    k128_b,
+                    self.hidden_size,
+                    128,
                 )
                 n32_g = nt128 * Int32(4) + warp
                 if rate == Int32(0):
-                    _bvt33_fc1_4w_qmma_kloop(g_acc, u_acc, w1_base_e, n32_g, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, k128_b, k128_e, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, self.inter_local, 0, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+                    _bvt33_fc1_4w_qmma_kloop(
+                        g_acc,
+                        u_acc,
+                        w1_base_e,
+                        n32_g,
+                        s_a,
+                        s_sfa,
+                        Uint32(tok_ids_smem),
+                        s_lut,
+                        a_i64,
+                        sf_i64,
+                        k128_b,
+                        k128_e,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.hidden_size,
+                        self.inter_local,
+                        0,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                    )
                 elif rate == Int32(1):
-                    _bvt33_fc1_4w_qmma_kloop(g_acc, u_acc, w1_base_e, n32_g, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, k128_b, k128_e, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, self.inter_local, 1, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+                    _bvt33_fc1_4w_qmma_kloop(
+                        g_acc,
+                        u_acc,
+                        w1_base_e,
+                        n32_g,
+                        s_a,
+                        s_sfa,
+                        Uint32(tok_ids_smem),
+                        s_lut,
+                        a_i64,
+                        sf_i64,
+                        k128_b,
+                        k128_e,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.hidden_size,
+                        self.inter_local,
+                        1,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                    )
                 elif rate == Int32(3):
-                    _bvt33_fc1_4w_qmma_kloop(g_acc, u_acc, w1_base_e, n32_g, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, k128_b, k128_e, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, self.inter_local, 3, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+                    _bvt33_fc1_4w_qmma_kloop(
+                        g_acc,
+                        u_acc,
+                        w1_base_e,
+                        n32_g,
+                        s_a,
+                        s_sfa,
+                        Uint32(tok_ids_smem),
+                        s_lut,
+                        a_i64,
+                        sf_i64,
+                        k128_b,
+                        k128_e,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.hidden_size,
+                        self.inter_local,
+                        3,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                    )
                 elif rate == Int32(5):
-                    _bvt33_fc1_4w_qmma_kloop(g_acc, u_acc, w1_base_e, n32_g, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, k128_b, k128_e, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, self.inter_local, 5, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+                    _bvt33_fc1_4w_qmma_kloop(
+                        g_acc,
+                        u_acc,
+                        w1_base_e,
+                        n32_g,
+                        s_a,
+                        s_sfa,
+                        Uint32(tok_ids_smem),
+                        s_lut,
+                        a_i64,
+                        sf_i64,
+                        k128_b,
+                        k128_e,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.hidden_size,
+                        self.inter_local,
+                        5,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                    )
                 elif rate == Int32(6):
-                    _bvt33_fc1_4w_qmma_kloop(g_acc, u_acc, w1_base_e, n32_g, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, k128_b, k128_e, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, self.inter_local, 6, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+                    _bvt33_fc1_4w_qmma_kloop(
+                        g_acc,
+                        u_acc,
+                        w1_base_e,
+                        n32_g,
+                        s_a,
+                        s_sfa,
+                        Uint32(tok_ids_smem),
+                        s_lut,
+                        a_i64,
+                        sf_i64,
+                        k128_b,
+                        k128_e,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.hidden_size,
+                        self.inter_local,
+                        6,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                    )
                 else:
-                    _bvt33_fc1_4w_qmma_kloop(g_acc, u_acc, w1_base_e, n32_g, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, k128_b, k128_e, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, self.inter_local, 7, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+                    _bvt33_fc1_4w_qmma_kloop(
+                        g_acc,
+                        u_acc,
+                        w1_base_e,
+                        n32_g,
+                        s_a,
+                        s_sfa,
+                        Uint32(tok_ids_smem),
+                        s_lut,
+                        a_i64,
+                        sf_i64,
+                        k128_b,
+                        k128_e,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.hidden_size,
+                        self.inter_local,
+                        7,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                    )
             cute.arch.sync_threads()
 
             g_id = lane >> Int32(2)
@@ -2573,31 +4892,80 @@ class Bvt33DecodeLayerKernel:
             if not use_splitk:
                 for ni in cutlass.range_constexpr(4):
                     c = c_base + Int32(ni * 8)
-                    c_ok = True if const_expr(exact_n128) else (((nt128 << Int32(7)) + c) < Int32(self.inter_local))
-                    a00 = Float32(0.0); a01 = Float32(0.0); a10 = Float32(0.0); a11 = Float32(0.0)
+                    c_ok = (
+                        True
+                        if const_expr(exact_n128)
+                        else (((nt128 << Int32(7)) + c) < Int32(self.inter_local))
+                    )
+                    a00 = Float32(0.0)
+                    a01 = Float32(0.0)
+                    a10 = Float32(0.0)
+                    a11 = Float32(0.0)
                     if const_expr(exact_n128) or c_ok:
                         sg0 = b3_ld_nc_f16_as_f32(rsg_base + Int64(c) * Int64(2))
-                        sg1 = b3_ld_nc_f16_as_f32(rsg_base + Int64(c + Int32(1)) * Int64(2))
+                        sg1 = b3_ld_nc_f16_as_f32(
+                            rsg_base + Int64(c + Int32(1)) * Int64(2)
+                        )
                         su0 = b3_ld_nc_f16_as_f32(rsu_base + Int64(c) * Int64(2))
-                        su1 = b3_ld_nc_f16_as_f32(rsu_base + Int64(c + Int32(1)) * Int64(2))
-                        a00 = b3_act_gated(g_acc[ni * 4 + 0] * sg0, u_acc[ni * 4 + 0] * su0, "silu", self.swiglu_limit)
-                        a01 = b3_act_gated(g_acc[ni * 4 + 1] * sg1, u_acc[ni * 4 + 1] * su1, "silu", self.swiglu_limit)
-                        a10 = b3_act_gated(g_acc[ni * 4 + 2] * sg0, u_acc[ni * 4 + 2] * su0, "silu", self.swiglu_limit)
-                        a11 = b3_act_gated(g_acc[ni * 4 + 3] * sg1, u_acc[ni * 4 + 3] * su1, "silu", self.swiglu_limit)
+                        su1 = b3_ld_nc_f16_as_f32(
+                            rsu_base + Int64(c + Int32(1)) * Int64(2)
+                        )
+                        a00 = b3_act_gated(
+                            g_acc[ni * 4 + 0] * sg0,
+                            u_acc[ni * 4 + 0] * su0,
+                            "silu",
+                            self.swiglu_limit,
+                        )
+                        a01 = b3_act_gated(
+                            g_acc[ni * 4 + 1] * sg1,
+                            u_acc[ni * 4 + 1] * su1,
+                            "silu",
+                            self.swiglu_limit,
+                        )
+                        a10 = b3_act_gated(
+                            g_acc[ni * 4 + 2] * sg0,
+                            u_acc[ni * 4 + 2] * su0,
+                            "silu",
+                            self.swiglu_limit,
+                        )
+                        a11 = b3_act_gated(
+                            g_acc[ni * 4 + 3] * sg1,
+                            u_acc[ni * 4 + 3] * su1,
+                            "silu",
+                            self.swiglu_limit,
+                        )
                     c_sw0 = c ^ ((r0 & Int32(7)) << Int32(2))
-                    b3_st_shared_v2_f32(s_a + Uint32((r0 * Int32(128) + c_sw0) << Int32(2)), a00, a01)
+                    b3_st_shared_v2_f32(
+                        s_a + Uint32((r0 * Int32(128) + c_sw0) << Int32(2)), a00, a01
+                    )
                     if const_expr(self.max_group_rows > 8):
                         c_sw1 = c ^ ((r1 & Int32(7)) << Int32(2))
-                        b3_st_shared_v2_f32(s_a + Uint32((r1 * Int32(128) + c_sw1) << Int32(2)), a10, a11)
+                        b3_st_shared_v2_f32(
+                            s_a + Uint32((r1 * Int32(128) + c_sw1) << Int32(2)),
+                            a10,
+                            a11,
+                        )
                 cute.arch.sync_threads()
                 rr = warp
                 while rr < g_cnt:
                     pair_r = b3_ld_shared_i32(Uint32(pair_ids_smem + (rr << Int32(2))))
                     col_sw = (lane << Int32(2)) ^ ((rr & Int32(7)) << Int32(2))
-                    v0, v1, v2, v3 = b3_ld_shared_v4_f32(s_a + Uint32((rr * Int32(128) + col_sw) << Int32(2)))
+                    v0, v1, v2, v3 = b3_ld_shared_v4_f32(
+                        s_a + Uint32((rr * Int32(128) + col_sw) << Int32(2))
+                    )
                     _bvt33_fc1_finish_row_warp(
-                        v0, v1, v2, v3, pair_r, nt128, lane, ia_i64, isf_i64,
-                        inter_local=self.inter_local, inter_pad=self.inter_pad, apply_h128_mid=self.apply_h128_mid,
+                        v0,
+                        v1,
+                        v2,
+                        v3,
+                        pair_r,
+                        nt128,
+                        lane,
+                        ia_i64,
+                        isf_i64,
+                        inter_local=self.inter_local,
+                        inter_pad=self.inter_pad,
+                        apply_h128_mid=self.apply_h128_mid,
                     )
                     rr += Int32(4)
                 if tid == Int32(0):
@@ -2612,19 +4980,37 @@ class Bvt33DecodeLayerKernel:
                     c = c_base + Int32(ni * 8)
                     if r0 < g_cnt:
                         row_p0 = slot_base + Int64(r0) * Int64(256 * 4)
-                        b3_st_global_v2_f32(row_p0 + Int64(c) * Int64(4), g_acc[ni * 4 + 0], g_acc[ni * 4 + 1])
-                        b3_st_global_v2_f32(row_p0 + Int64(Int32(128) + c) * Int64(4), u_acc[ni * 4 + 0], u_acc[ni * 4 + 1])
+                        b3_st_global_v2_f32(
+                            row_p0 + Int64(c) * Int64(4),
+                            g_acc[ni * 4 + 0],
+                            g_acc[ni * 4 + 1],
+                        )
+                        b3_st_global_v2_f32(
+                            row_p0 + Int64(Int32(128) + c) * Int64(4),
+                            u_acc[ni * 4 + 0],
+                            u_acc[ni * 4 + 1],
+                        )
                     if const_expr(self.max_group_rows > 8):
                         if r1 < g_cnt:
                             row_p1 = slot_base + Int64(r1) * Int64(256 * 4)
-                            b3_st_global_v2_f32(row_p1 + Int64(c) * Int64(4), g_acc[ni * 4 + 2], g_acc[ni * 4 + 3])
-                            b3_st_global_v2_f32(row_p1 + Int64(Int32(128) + c) * Int64(4), u_acc[ni * 4 + 2], u_acc[ni * 4 + 3])
+                            b3_st_global_v2_f32(
+                                row_p1 + Int64(c) * Int64(4),
+                                g_acc[ni * 4 + 2],
+                                g_acc[ni * 4 + 3],
+                            )
+                            b3_st_global_v2_f32(
+                                row_p1 + Int64(Int32(128) + c) * Int64(4),
+                                u_acc[ni * 4 + 2],
+                                u_acc[ni * 4 + 3],
+                            )
                 cute.arch.sync_threads()
 
         # Unified Split-K Arrival & Reduction Epilogue (shared across g_cnt == 1, 2, >= 3!)
         if use_splitk:
             if tid == Int32(0):
-                f_addr = Int64(fc1_splitk_flags_ptr.toint()) + Int64(base_task) * Int64(128)
+                f_addr = Int64(fc1_splitk_flags_ptr.toint()) + Int64(base_task) * Int64(
+                    128
+                )
                 prev = _atomic_add_acq_rel_gpu_i32(f_addr, Int32(1))
                 if prev == eff_fc1_sk - Int32(1):
                     _st_relaxed_gpu_i32(f_addr, Int32(0))
@@ -2637,31 +5023,74 @@ class Bvt33DecodeLayerKernel:
                     Int64(base_task) * Int64(eff_fc1_sk) * Int64(self.max_group_rows)
                 ) * Int64(256 * 4)
                 col = lane << Int32(2)
-                c_ok = True if const_expr(exact_n128) else (((nt128 << Int32(7)) + col) < Int32(self.inter_local))
-                sg0 = Float32(0.0); sg1 = Float32(0.0); sg2 = Float32(0.0); sg3 = Float32(0.0)
-                su0 = Float32(0.0); su1 = Float32(0.0); su2 = Float32(0.0); su3 = Float32(0.0)
+                c_ok = (
+                    True
+                    if const_expr(exact_n128)
+                    else (((nt128 << Int32(7)) + col) < Int32(self.inter_local))
+                )
+                sg0 = Float32(0.0)
+                sg1 = Float32(0.0)
+                sg2 = Float32(0.0)
+                sg3 = Float32(0.0)
+                su0 = Float32(0.0)
+                su1 = Float32(0.0)
+                su2 = Float32(0.0)
+                su3 = Float32(0.0)
                 if const_expr(exact_n128) or c_ok:
                     sg0 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col) * Int64(2))
-                    sg1 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(1)) * Int64(2))
-                    sg2 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(2)) * Int64(2))
-                    sg3 = b3_ld_nc_f16_as_f32(rsg_base + Int64(col + Int32(3)) * Int64(2))
+                    sg1 = b3_ld_nc_f16_as_f32(
+                        rsg_base + Int64(col + Int32(1)) * Int64(2)
+                    )
+                    sg2 = b3_ld_nc_f16_as_f32(
+                        rsg_base + Int64(col + Int32(2)) * Int64(2)
+                    )
+                    sg3 = b3_ld_nc_f16_as_f32(
+                        rsg_base + Int64(col + Int32(3)) * Int64(2)
+                    )
                     su0 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col) * Int64(2))
-                    su1 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(1)) * Int64(2))
-                    su2 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(2)) * Int64(2))
-                    su3 = b3_ld_nc_f16_as_f32(rsu_base + Int64(col + Int32(3)) * Int64(2))
+                    su1 = b3_ld_nc_f16_as_f32(
+                        rsu_base + Int64(col + Int32(1)) * Int64(2)
+                    )
+                    su2 = b3_ld_nc_f16_as_f32(
+                        rsu_base + Int64(col + Int32(2)) * Int64(2)
+                    )
+                    su3 = b3_ld_nc_f16_as_f32(
+                        rsu_base + Int64(col + Int32(3)) * Int64(2)
+                    )
                 rr = warp
                 while rr < g_cnt:
-                    g0 = Float32(0.0); g1 = Float32(0.0); g2 = Float32(0.0); g3 = Float32(0.0)
-                    u0 = Float32(0.0); u1 = Float32(0.0); u2 = Float32(0.0); u3 = Float32(0.0)
+                    g0 = Float32(0.0)
+                    g1 = Float32(0.0)
+                    g2 = Float32(0.0)
+                    g3 = Float32(0.0)
+                    u0 = Float32(0.0)
+                    u1 = Float32(0.0)
+                    u2 = Float32(0.0)
+                    u3 = Float32(0.0)
                     sp = Int32(0)
                     while sp < eff_fc1_sk:
-                        r_addr = task_base + (Int64(sp) * Int64(g_cnt) + Int64(rr)) * Int64(256 * 4)
-                        pg0, pg1, pg2, pg3 = _ld_global_v4_f32_nc(r_addr + Int64(col) * Int64(4))
-                        pu0, pu1, pu2, pu3 = _ld_global_v4_f32_nc(r_addr + Int64(Int32(128) + col) * Int64(4))
-                        g0 = g0 + pg0; g1 = g1 + pg1; g2 = g2 + pg2; g3 = g3 + pg3
-                        u0 = u0 + pu0; u1 = u1 + pu1; u2 = u2 + pu2; u3 = u3 + pu3
+                        r_addr = task_base + (
+                            Int64(sp) * Int64(g_cnt) + Int64(rr)
+                        ) * Int64(256 * 4)
+                        pg0, pg1, pg2, pg3 = _ld_global_v4_f32_nc(
+                            r_addr + Int64(col) * Int64(4)
+                        )
+                        pu0, pu1, pu2, pu3 = _ld_global_v4_f32_nc(
+                            r_addr + Int64(Int32(128) + col) * Int64(4)
+                        )
+                        g0 = g0 + pg0
+                        g1 = g1 + pg1
+                        g2 = g2 + pg2
+                        g3 = g3 + pg3
+                        u0 = u0 + pu0
+                        u1 = u1 + pu1
+                        u2 = u2 + pu2
+                        u3 = u3 + pu3
                         sp += Int32(1)
-                    v0 = Float32(0.0); v1 = Float32(0.0); v2 = Float32(0.0); v3 = Float32(0.0)
+                    v0 = Float32(0.0)
+                    v1 = Float32(0.0)
+                    v2 = Float32(0.0)
+                    v3 = Float32(0.0)
                     if const_expr(exact_n128) or c_ok:
                         v0 = b3_act_gated(g0 * sg0, u0 * su0, "silu", self.swiglu_limit)
                         v1 = b3_act_gated(g1 * sg1, u1 * su1, "silu", self.swiglu_limit)
@@ -2669,8 +5098,18 @@ class Bvt33DecodeLayerKernel:
                         v3 = b3_act_gated(g3 * sg3, u3 * su3, "silu", self.swiglu_limit)
                     pair_r = b3_ld_shared_i32(Uint32(pair_ids_smem + (rr << Int32(2))))
                     _bvt33_fc1_finish_row_warp(
-                        v0, v1, v2, v3, pair_r, nt128, lane, ia_i64, isf_i64,
-                        inter_local=self.inter_local, inter_pad=self.inter_pad, apply_h128_mid=self.apply_h128_mid,
+                        v0,
+                        v1,
+                        v2,
+                        v3,
+                        pair_r,
+                        nt128,
+                        lane,
+                        ia_i64,
+                        isf_i64,
+                        inter_local=self.inter_local,
+                        inter_pad=self.inter_pad,
+                        apply_h128_mid=self.apply_h128_mid,
                     )
                     rr += Int32(4)
                 cute.arch.sync_threads()
@@ -2718,7 +5157,16 @@ class Bvt33DecodeLayerKernel:
         for ii in cutlass.range_constexpr(16):
             acc[ii] = Float32(0.0)
         _bvt33_m16_stage_a_tok(
-            s_a, s_sfa, Uint32(tok_ids_smem), a_i64, sf_i64, tid, Int32(0), Int32(0), self.hidden_size, 256
+            s_a,
+            s_sfa,
+            Uint32(tok_ids_smem),
+            a_i64,
+            sf_i64,
+            tid,
+            Int32(0),
+            Int32(0),
+            self.hidden_size,
+            256,
         )
         n_n32_inter = self.inter_local // 32
         n32_g = nt128 * Int32(4) + w_loc
@@ -2729,17 +5177,149 @@ class Bvt33DecodeLayerKernel:
                 n32_0 = Int32(2 * n_n32_inter)
 
         if rate == Int32(0):
-            _bvt33_fc1_8w_qmma_kloop(acc, w1_base_e, n32_0, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, n32_max, 0, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+            _bvt33_fc1_8w_qmma_kloop(
+                acc,
+                w1_base_e,
+                n32_0,
+                s_a,
+                s_sfa,
+                Uint32(tok_ids_smem),
+                s_lut,
+                a_i64,
+                sf_i64,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.hidden_size,
+                n32_max,
+                0,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+            )
         elif rate == Int32(1):
-            _bvt33_fc1_8w_qmma_kloop(acc, w1_base_e, n32_0, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, n32_max, 1, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+            _bvt33_fc1_8w_qmma_kloop(
+                acc,
+                w1_base_e,
+                n32_0,
+                s_a,
+                s_sfa,
+                Uint32(tok_ids_smem),
+                s_lut,
+                a_i64,
+                sf_i64,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.hidden_size,
+                n32_max,
+                1,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+            )
         elif rate == Int32(3):
-            _bvt33_fc1_8w_qmma_kloop(acc, w1_base_e, n32_0, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, n32_max, 3, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+            _bvt33_fc1_8w_qmma_kloop(
+                acc,
+                w1_base_e,
+                n32_0,
+                s_a,
+                s_sfa,
+                Uint32(tok_ids_smem),
+                s_lut,
+                a_i64,
+                sf_i64,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.hidden_size,
+                n32_max,
+                3,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+            )
         elif rate == Int32(5):
-            _bvt33_fc1_8w_qmma_kloop(acc, w1_base_e, n32_0, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, n32_max, 5, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+            _bvt33_fc1_8w_qmma_kloop(
+                acc,
+                w1_base_e,
+                n32_0,
+                s_a,
+                s_sfa,
+                Uint32(tok_ids_smem),
+                s_lut,
+                a_i64,
+                sf_i64,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.hidden_size,
+                n32_max,
+                5,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+            )
         elif rate == Int32(6):
-            _bvt33_fc1_8w_qmma_kloop(acc, w1_base_e, n32_0, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, n32_max, 6, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+            _bvt33_fc1_8w_qmma_kloop(
+                acc,
+                w1_base_e,
+                n32_0,
+                s_a,
+                s_sfa,
+                Uint32(tok_ids_smem),
+                s_lut,
+                a_i64,
+                sf_i64,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.hidden_size,
+                n32_max,
+                6,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+            )
         else:
-            _bvt33_fc1_8w_qmma_kloop(acc, w1_base_e, n32_0, s_a, s_sfa, Uint32(tok_ids_smem), s_lut, a_i64, sf_i64, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.hidden_size, n32_max, 7, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed)
+            _bvt33_fc1_8w_qmma_kloop(
+                acc,
+                w1_base_e,
+                n32_0,
+                s_a,
+                s_sfa,
+                Uint32(tok_ids_smem),
+                s_lut,
+                a_i64,
+                sf_i64,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.hidden_size,
+                n32_max,
+                7,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+            )
         cute.arch.sync_threads()
 
         # Bank-conflict-free FP32 Gate[16,128] ([0..8192)) + Up[16,128] ([8192..16384)) -> FP32 SwiGLU!
@@ -2757,8 +5337,15 @@ class Bvt33DecodeLayerKernel:
         plane_off = Uint32(8192) if is_up != Int32(0) else Uint32(0)
         for ni in cutlass.range_constexpr(4):
             c = c_base + Int32(ni * 8)
-            c_ok = True if const_expr(exact_n128) else (((nt128 << Int32(7)) + c) < Int32(self.inter_local))
-            v00 = Float32(0.0); v01 = Float32(0.0); v10 = Float32(0.0); v11 = Float32(0.0)
+            c_ok = (
+                True
+                if const_expr(exact_n128)
+                else (((nt128 << Int32(7)) + c) < Int32(self.inter_local))
+            )
+            v00 = Float32(0.0)
+            v01 = Float32(0.0)
+            v10 = Float32(0.0)
+            v11 = Float32(0.0)
             if const_expr(exact_n128) or c_ok:
                 s0 = b3_ld_nc_f16_as_f32(rs_base + Int64(c) * Int64(2))
                 s1 = b3_ld_nc_f16_as_f32(rs_base + Int64(c + Int32(1)) * Int64(2))
@@ -2768,8 +5355,16 @@ class Bvt33DecodeLayerKernel:
                 v11 = acc[ni * 4 + 3] * s1
             c_sw0 = c ^ ((r0 & Int32(7)) << Int32(2))
             c_sw1 = c ^ ((r1 & Int32(7)) << Int32(2))
-            b3_st_shared_v2_f32(s_a + plane_off + Uint32((r0 * Int32(128) + c_sw0) << Int32(2)), v00, v01)
-            b3_st_shared_v2_f32(s_a + plane_off + Uint32((r1 * Int32(128) + c_sw1) << Int32(2)), v10, v11)
+            b3_st_shared_v2_f32(
+                s_a + plane_off + Uint32((r0 * Int32(128) + c_sw0) << Int32(2)),
+                v00,
+                v01,
+            )
+            b3_st_shared_v2_f32(
+                s_a + plane_off + Uint32((r1 * Int32(128) + c_sw1) << Int32(2)),
+                v10,
+                v11,
+            )
         cute.arch.sync_threads()
 
         ia_i64 = Int64(moe_inter_fp8_ptr.toint())
@@ -2778,15 +5373,29 @@ class Bvt33DecodeLayerKernel:
         while rr < g_cnt:
             pair_r = b3_ld_shared_i32(Uint32(pair_ids_smem + (rr << Int32(2))))
             col_sw = (lane << Int32(2)) ^ ((rr & Int32(7)) << Int32(2))
-            g0, g1, g2, g3 = b3_ld_shared_v4_f32(s_a + Uint32((rr * Int32(128) + col_sw) << Int32(2)))
-            u0, u1, u2, u3 = b3_ld_shared_v4_f32(s_a + Uint32(8192) + Uint32((rr * Int32(128) + col_sw) << Int32(2)))
+            g0, g1, g2, g3 = b3_ld_shared_v4_f32(
+                s_a + Uint32((rr * Int32(128) + col_sw) << Int32(2))
+            )
+            u0, u1, u2, u3 = b3_ld_shared_v4_f32(
+                s_a + Uint32(8192) + Uint32((rr * Int32(128) + col_sw) << Int32(2))
+            )
             v0 = b3_act_gated(g0, u0, "silu", self.swiglu_limit)
             v1 = b3_act_gated(g1, u1, "silu", self.swiglu_limit)
             v2 = b3_act_gated(g2, u2, "silu", self.swiglu_limit)
             v3 = b3_act_gated(g3, u3, "silu", self.swiglu_limit)
             _bvt33_fc1_finish_row_warp(
-                v0, v1, v2, v3, pair_r, nt128, lane, ia_i64, isf_i64,
-                inter_local=self.inter_local, inter_pad=self.inter_pad, apply_h128_mid=self.apply_h128_mid,
+                v0,
+                v1,
+                v2,
+                v3,
+                pair_r,
+                nt128,
+                lane,
+                ia_i64,
+                isf_i64,
+                inter_local=self.inter_local,
+                inter_pad=self.inter_pad,
+                apply_h128_mid=self.apply_h128_mid,
             )
             rr += Int32(8)
         if tid == Int32(0):
@@ -2826,12 +5435,16 @@ class Bvt33DecodeLayerKernel:
         ia_i64 = Int64(moe_inter_fp8_ptr.toint())
         isf_i64 = Int64(moe_inter_sf_ptr.toint())
         ro_i64 = Int64(fc2_routes_ptr.toint())
-        rs_base = Int64(w2_scales_ptr.toint()) + Int64(expert_g) * Int64(self.hidden_size * 2)
+        rs_base = Int64(w2_scales_ptr.toint()) + Int64(expert_g) * Int64(
+            self.hidden_size * 2
+        )
 
         is_n64 = p4_sub == Int32(4)
         is_n256 = p4_sub == Int32(1)
         col_start = tile_t * Int32(TILE_COLS) + (
-            sub_i * Int32(64) if is_n64 else (Int32(0) if is_n256 else sub_i * Int32(128))
+            sub_i * Int32(64)
+            if is_n64
+            else (Int32(0) if is_n256 else sub_i * Int32(128))
         )
         n_k64 = Int32(self.n_k64_fc2)
         sb64_stride = Int64(n_k64) * _p8k_sb_bytes_dyn(rate)
@@ -2872,19 +5485,37 @@ class Bvt33DecodeLayerKernel:
             h_i = Int32(0)
             while h_i < n_halves:
                 sub_eff = h_i if is_n256 else sub_i
-                col_eff = tile_t * Int32(TILE_COLS) + (sub_eff * Int32(64) if is_n64 else sub_eff * Int32(128))
+                col_eff = tile_t * Int32(TILE_COLS) + (
+                    sub_eff * Int32(64) if is_n64 else sub_eff * Int32(128)
+                )
                 n32_idx = tile_t * Int32(8) + (
-                    (sub_eff * Int32(2) + (warp >> Int32(1))) if is_n64 else (sub_eff * Int32(4) + warp)
+                    (sub_eff * Int32(2) + (warp >> Int32(1)))
+                    if is_n64
+                    else (sub_eff * Int32(4) + warp)
                 )
                 a0, a1, a2, a3 = _bvt33_n32k64_dec_1row_dispatch(
                     w2_base_e + Int64(n32_idx) * sb64_stride,
-                    s_x0, s_sf0, s_lut, Int32(0), k_start_f, n_k64, k_step_f, lane,
-                    rate, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed,
+                    s_x0,
+                    s_sf0,
+                    s_lut,
+                    Int32(0),
+                    k_start_f,
+                    n_k64,
+                    k_step_f,
+                    lane,
+                    rate,
+                    self.lut_entries,
+                    self.sign_xor_mode,
+                    self.rate_s_bits_packed,
                 )
-                a0 = a0 + b3_shfl_xor_f32(a0, 1); a0 = a0 + b3_shfl_xor_f32(a0, 2)
-                a1 = a1 + b3_shfl_xor_f32(a1, 1); a1 = a1 + b3_shfl_xor_f32(a1, 2)
-                a2 = a2 + b3_shfl_xor_f32(a2, 1); a2 = a2 + b3_shfl_xor_f32(a2, 2)
-                a3 = a3 + b3_shfl_xor_f32(a3, 1); a3 = a3 + b3_shfl_xor_f32(a3, 2)
+                a0 = a0 + b3_shfl_xor_f32(a0, 1)
+                a0 = a0 + b3_shfl_xor_f32(a0, 2)
+                a1 = a1 + b3_shfl_xor_f32(a1, 1)
+                a1 = a1 + b3_shfl_xor_f32(a1, 2)
+                a2 = a2 + b3_shfl_xor_f32(a2, 1)
+                a2 = a2 + b3_shfl_xor_f32(a2, 2)
+                a3 = a3 + b3_shfl_xor_f32(a3, 1)
+                a3 = a3 + b3_shfl_xor_f32(a3, 2)
                 if t4 == Int32(0):
                     p = warp * Int32(32) + r_in_8
                     b3_st_shared_f32(s_part + Uint32(p << Int32(2)), a0)
@@ -2897,32 +5528,88 @@ class Bvt33DecodeLayerKernel:
                         c2 = tid << Int32(1)
                         hn = c2 >> Int32(5)
                         rl = c2 & Int32(31)
-                        s0 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2) * Int64(2))
-                        s1 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2))
-                        val0 = (b3_ld_shared_f32(s_part + Uint32((hn * Int32(64) + rl) << Int32(2))) + b3_ld_shared_f32(s_part + Uint32((hn * Int32(64) + Int32(32) + rl) << Int32(2)))) * s0
-                        val1 = (b3_ld_shared_f32(s_part + Uint32((hn * Int32(64) + rl + Int32(1)) << Int32(2))) + b3_ld_shared_f32(s_part + Uint32((hn * Int32(64) + Int32(33) + rl) << Int32(2)))) * s1
-                        b3_st_shared_u32(s_bf16 + Uint32(tid << Int32(2)), pack_f32x2_to_bfloat2(val0, val1))
+                        s0 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c2) * Int64(2)
+                        )
+                        s1 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2)
+                        )
+                        val0 = (
+                            b3_ld_shared_f32(
+                                s_part + Uint32((hn * Int32(64) + rl) << Int32(2))
+                            )
+                            + b3_ld_shared_f32(
+                                s_part
+                                + Uint32((hn * Int32(64) + Int32(32) + rl) << Int32(2))
+                            )
+                        ) * s0
+                        val1 = (
+                            b3_ld_shared_f32(
+                                s_part
+                                + Uint32((hn * Int32(64) + rl + Int32(1)) << Int32(2))
+                            )
+                            + b3_ld_shared_f32(
+                                s_part
+                                + Uint32((hn * Int32(64) + Int32(33) + rl) << Int32(2))
+                            )
+                        ) * s1
+                        b3_st_shared_u32(
+                            s_bf16 + Uint32(tid << Int32(2)),
+                            pack_f32x2_to_bfloat2(val0, val1),
+                        )
                     cute.arch.sync_threads()
                     if tid < Int32(8):
-                        q0, q1, q2, q3 = ld_shared_v4_u32(Int32(s_bf16) + (tid << Int32(4)))
+                        q0, q1, q2, q3 = ld_shared_v4_u32(
+                            Int32(s_bf16) + (tid << Int32(4))
+                        )
                         st_global_v4_u32(
-                            ro_i64 + (Int64(pair0) * Int64(self.hidden_size) + Int64(col_eff + (tid << Int32(3)))) * Int64(2),
-                            q0, q1, q2, q3,
+                            ro_i64
+                            + (
+                                Int64(pair0) * Int64(self.hidden_size)
+                                + Int64(col_eff + (tid << Int32(3)))
+                            )
+                            * Int64(2),
+                            q0,
+                            q1,
+                            q2,
+                            q3,
                         )
                 else:
                     if tid < Int32(64):
                         c2 = tid << Int32(1)
-                        s0 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2) * Int64(2))
-                        s1 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2))
+                        s0 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c2) * Int64(2)
+                        )
+                        s1 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2)
+                        )
                         v0 = b3_ld_shared_f32(s_part + Uint32(c2 << Int32(2))) * s0
-                        v1 = b3_ld_shared_f32(s_part + Uint32((c2 + Int32(1)) << Int32(2))) * s1
-                        b3_st_shared_u32(s_bf16 + Uint32(tid << Int32(2)), pack_f32x2_to_bfloat2(v0, v1))
+                        v1 = (
+                            b3_ld_shared_f32(
+                                s_part + Uint32((c2 + Int32(1)) << Int32(2))
+                            )
+                            * s1
+                        )
+                        b3_st_shared_u32(
+                            s_bf16 + Uint32(tid << Int32(2)),
+                            pack_f32x2_to_bfloat2(v0, v1),
+                        )
                     cute.arch.sync_threads()
                     if tid < Int32(16):
-                        q0, q1, q2, q3 = ld_shared_v4_u32(Int32(s_bf16) + (tid << Int32(4)))
+                        q0, q1, q2, q3 = ld_shared_v4_u32(
+                            Int32(s_bf16) + (tid << Int32(4))
+                        )
                         st_global_v4_u32(
-                            ro_i64 + (Int64(pair0) * Int64(self.hidden_size) + Int64(col_eff + (tid << Int32(3)))) * Int64(2),
-                            q0, q1, q2, q3,
+                            ro_i64
+                            + (
+                                Int64(pair0) * Int64(self.hidden_size)
+                                + Int64(col_eff + (tid << Int32(3)))
+                            )
+                            * Int64(2),
+                            q0,
+                            q1,
+                            q2,
+                            q3,
                         )
                 h_i += Int32(1)
                 if h_i < n_halves:
@@ -2965,23 +5652,47 @@ class Bvt33DecodeLayerKernel:
             h_i = Int32(0)
             while h_i < n_halves:
                 sub_eff = h_i if is_n256 else sub_i
-                col_eff = tile_t * Int32(TILE_COLS) + (sub_eff * Int32(64) if is_n64 else sub_eff * Int32(128))
+                col_eff = tile_t * Int32(TILE_COLS) + (
+                    sub_eff * Int32(64) if is_n64 else sub_eff * Int32(128)
+                )
                 n32_idx = tile_t * Int32(8) + (
-                    (sub_eff * Int32(2) + (warp >> Int32(1))) if is_n64 else (sub_eff * Int32(4) + warp)
+                    (sub_eff * Int32(2) + (warp >> Int32(1)))
+                    if is_n64
+                    else (sub_eff * Int32(4) + warp)
                 )
                 a0, a1, a2, a3, b0, b1, b2, b3 = _bvt33_n32k64_dec_2row_dispatch(
                     w2_base_e + Int64(n32_idx) * sb64_stride,
-                    s_x0, s_x1, s_sf0, s_sf1, s_lut, Int32(0), k_start_f, n_k64, k_step_f, lane,
-                    rate, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed,
+                    s_x0,
+                    s_x1,
+                    s_sf0,
+                    s_sf1,
+                    s_lut,
+                    Int32(0),
+                    k_start_f,
+                    n_k64,
+                    k_step_f,
+                    lane,
+                    rate,
+                    self.lut_entries,
+                    self.sign_xor_mode,
+                    self.rate_s_bits_packed,
                 )
-                a0 = a0 + b3_shfl_xor_f32(a0, 1); a0 = a0 + b3_shfl_xor_f32(a0, 2)
-                a1 = a1 + b3_shfl_xor_f32(a1, 1); a1 = a1 + b3_shfl_xor_f32(a1, 2)
-                a2 = a2 + b3_shfl_xor_f32(a2, 1); a2 = a2 + b3_shfl_xor_f32(a2, 2)
-                a3 = a3 + b3_shfl_xor_f32(a3, 1); a3 = a3 + b3_shfl_xor_f32(a3, 2)
-                b0 = b0 + b3_shfl_xor_f32(b0, 1); b0 = b0 + b3_shfl_xor_f32(b0, 2)
-                b1 = b1 + b3_shfl_xor_f32(b1, 1); b1 = b1 + b3_shfl_xor_f32(b1, 2)
-                b2 = b2 + b3_shfl_xor_f32(b2, 1); b2 = b2 + b3_shfl_xor_f32(b2, 2)
-                b3 = b3 + b3_shfl_xor_f32(b3, 1); b3 = b3 + b3_shfl_xor_f32(b3, 2)
+                a0 = a0 + b3_shfl_xor_f32(a0, 1)
+                a0 = a0 + b3_shfl_xor_f32(a0, 2)
+                a1 = a1 + b3_shfl_xor_f32(a1, 1)
+                a1 = a1 + b3_shfl_xor_f32(a1, 2)
+                a2 = a2 + b3_shfl_xor_f32(a2, 1)
+                a2 = a2 + b3_shfl_xor_f32(a2, 2)
+                a3 = a3 + b3_shfl_xor_f32(a3, 1)
+                a3 = a3 + b3_shfl_xor_f32(a3, 2)
+                b0 = b0 + b3_shfl_xor_f32(b0, 1)
+                b0 = b0 + b3_shfl_xor_f32(b0, 2)
+                b1 = b1 + b3_shfl_xor_f32(b1, 1)
+                b1 = b1 + b3_shfl_xor_f32(b1, 2)
+                b2 = b2 + b3_shfl_xor_f32(b2, 1)
+                b2 = b2 + b3_shfl_xor_f32(b2, 2)
+                b3 = b3 + b3_shfl_xor_f32(b3, 1)
+                b3 = b3 + b3_shfl_xor_f32(b3, 2)
                 if t4 == Int32(0):
                     p0 = warp * Int32(32) + r_in_8
                     b3_st_shared_f32(s_part + Uint32(p0 << Int32(2)), a0)
@@ -3001,41 +5712,100 @@ class Bvt33DecodeLayerKernel:
                         c2 = t_loc << Int32(1)
                         hn = c2 >> Int32(5)
                         rl = c2 & Int32(31)
-                        s0 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2) * Int64(2))
-                        s1 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2))
+                        s0 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c2) * Int64(2)
+                        )
+                        s1 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2)
+                        )
                         rb = r_id * Int32(128)
-                        val0 = (b3_ld_shared_f32(s_part + Uint32((rb + hn * Int32(64) + rl) << Int32(2))) + b3_ld_shared_f32(s_part + Uint32((rb + hn * Int32(64) + Int32(32) + rl) << Int32(2)))) * s0
-                        val1 = (b3_ld_shared_f32(s_part + Uint32((rb + hn * Int32(64) + rl + Int32(1)) << Int32(2))) + b3_ld_shared_f32(s_part + Uint32((rb + hn * Int32(64) + Int32(33) + rl) << Int32(2)))) * s1
-                        b3_st_shared_u32(s_bf16 + Uint32(tid << Int32(2)), pack_f32x2_to_bfloat2(val0, val1))
+                        val0 = (
+                            b3_ld_shared_f32(
+                                s_part + Uint32((rb + hn * Int32(64) + rl) << Int32(2))
+                            )
+                            + b3_ld_shared_f32(
+                                s_part
+                                + Uint32(
+                                    (rb + hn * Int32(64) + Int32(32) + rl) << Int32(2)
+                                )
+                            )
+                        ) * s0
+                        val1 = (
+                            b3_ld_shared_f32(
+                                s_part
+                                + Uint32(
+                                    (rb + hn * Int32(64) + rl + Int32(1)) << Int32(2)
+                                )
+                            )
+                            + b3_ld_shared_f32(
+                                s_part
+                                + Uint32(
+                                    (rb + hn * Int32(64) + Int32(33) + rl) << Int32(2)
+                                )
+                            )
+                        ) * s1
+                        b3_st_shared_u32(
+                            s_bf16 + Uint32(tid << Int32(2)),
+                            pack_f32x2_to_bfloat2(val0, val1),
+                        )
                     cute.arch.sync_threads()
                     if tid < Int32(16):
                         r_id = tid >> Int32(3)
                         c_i = tid & Int32(7)
                         pr = pair0 if r_id == Int32(0) else pair1
-                        q0, q1, q2, q3 = ld_shared_v4_u32(Int32(s_bf16) + (tid << Int32(4)))
+                        q0, q1, q2, q3 = ld_shared_v4_u32(
+                            Int32(s_bf16) + (tid << Int32(4))
+                        )
                         st_global_v4_u32(
-                            ro_i64 + (Int64(pr) * Int64(self.hidden_size) + Int64(col_eff + (c_i << Int32(3)))) * Int64(2),
-                            q0, q1, q2, q3,
+                            ro_i64
+                            + (
+                                Int64(pr) * Int64(self.hidden_size)
+                                + Int64(col_eff + (c_i << Int32(3)))
+                            )
+                            * Int64(2),
+                            q0,
+                            q1,
+                            q2,
+                            q3,
                         )
                 else:
                     r_id = tid >> Int32(6)
                     t_loc = tid & Int32(63)
                     c2 = t_loc << Int32(1)
                     s0 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2) * Int64(2))
-                    s1 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2))
+                    s1 = b3_ld_nc_f16_as_f32(
+                        rs_base + Int64(col_eff + c2 + Int32(1)) * Int64(2)
+                    )
                     rb = r_id * Int32(128)
                     v0 = b3_ld_shared_f32(s_part + Uint32((rb + c2) << Int32(2))) * s0
-                    v1 = b3_ld_shared_f32(s_part + Uint32((rb + c2 + Int32(1)) << Int32(2))) * s1
-                    b3_st_shared_u32(s_bf16 + Uint32(tid << Int32(2)), pack_f32x2_to_bfloat2(v0, v1))
+                    v1 = (
+                        b3_ld_shared_f32(
+                            s_part + Uint32((rb + c2 + Int32(1)) << Int32(2))
+                        )
+                        * s1
+                    )
+                    b3_st_shared_u32(
+                        s_bf16 + Uint32(tid << Int32(2)), pack_f32x2_to_bfloat2(v0, v1)
+                    )
                     cute.arch.sync_threads()
                     if tid < Int32(32):
                         r_id2 = tid >> Int32(4)
                         c_i = tid & Int32(15)
                         pr = pair0 if r_id2 == Int32(0) else pair1
-                        q0, q1, q2, q3 = ld_shared_v4_u32(Int32(s_bf16) + (tid << Int32(4)))
+                        q0, q1, q2, q3 = ld_shared_v4_u32(
+                            Int32(s_bf16) + (tid << Int32(4))
+                        )
                         st_global_v4_u32(
-                            ro_i64 + (Int64(pr) * Int64(self.hidden_size) + Int64(col_eff + (c_i << Int32(3)))) * Int64(2),
-                            q0, q1, q2, q3,
+                            ro_i64
+                            + (
+                                Int64(pr) * Int64(self.hidden_size)
+                                + Int64(col_eff + (c_i << Int32(3)))
+                            )
+                            * Int64(2),
+                            q0,
+                            q1,
+                            q2,
+                            q3,
                         )
                 h_i += Int32(1)
                 if h_i < n_halves:
@@ -3052,27 +5822,193 @@ class Bvt33DecodeLayerKernel:
             h_i = Int32(0)
             while h_i < n_halves:
                 sub_eff = h_i if is_n256 else sub_i
-                col_eff = tile_t * Int32(TILE_COLS) + (sub_eff * Int32(64) if is_n64 else sub_eff * Int32(128))
+                col_eff = tile_t * Int32(TILE_COLS) + (
+                    sub_eff * Int32(64) if is_n64 else sub_eff * Int32(128)
+                )
                 d_acc = cute.make_rmem_tensor((16,), Float32)
                 for ii in cutlass.range_constexpr(16):
                     d_acc[ii] = Float32(0.0)
                 _bvt33_m16_stage_a_inter(
-                    s_a, s_sfa, Uint32(pair_ids_smem), ia_i64, isf_i64, g_cnt, tid, Int32(0), Int32(0), self.inter_pad, 128
+                    s_a,
+                    s_sfa,
+                    Uint32(pair_ids_smem),
+                    ia_i64,
+                    isf_i64,
+                    g_cnt,
+                    tid,
+                    Int32(0),
+                    Int32(0),
+                    self.inter_pad,
+                    128,
                 )
-                n32_w2 = tile_t * Int32(8) + (sub_eff * Int32(2) if is_n64 else sub_eff * Int32(4)) + warp
+                n32_w2 = (
+                    tile_t * Int32(8)
+                    + (sub_eff * Int32(2) if is_n64 else sub_eff * Int32(4))
+                    + warp
+                )
                 act_w = (warp < Int32(2)) if is_n64 else cutlass.Boolean(True)
                 if rate == Int32(0):
-                    _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 0, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 128)
+                    _bvt33_fc2_qmma_kloop(
+                        d_acc,
+                        w2_base_e,
+                        n32_w2,
+                        act_w,
+                        s_a,
+                        s_sfa,
+                        Uint32(pair_ids_smem),
+                        s_lut,
+                        ia_i64,
+                        isf_i64,
+                        g_cnt,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.inter_local,
+                        self.inter_pad,
+                        0,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                        128,
+                    )
                 elif rate == Int32(1):
-                    _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 1, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 128)
+                    _bvt33_fc2_qmma_kloop(
+                        d_acc,
+                        w2_base_e,
+                        n32_w2,
+                        act_w,
+                        s_a,
+                        s_sfa,
+                        Uint32(pair_ids_smem),
+                        s_lut,
+                        ia_i64,
+                        isf_i64,
+                        g_cnt,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.inter_local,
+                        self.inter_pad,
+                        1,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                        128,
+                    )
                 elif rate == Int32(3):
-                    _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 3, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 128)
+                    _bvt33_fc2_qmma_kloop(
+                        d_acc,
+                        w2_base_e,
+                        n32_w2,
+                        act_w,
+                        s_a,
+                        s_sfa,
+                        Uint32(pair_ids_smem),
+                        s_lut,
+                        ia_i64,
+                        isf_i64,
+                        g_cnt,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.inter_local,
+                        self.inter_pad,
+                        3,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                        128,
+                    )
                 elif rate == Int32(5):
-                    _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 5, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 128)
+                    _bvt33_fc2_qmma_kloop(
+                        d_acc,
+                        w2_base_e,
+                        n32_w2,
+                        act_w,
+                        s_a,
+                        s_sfa,
+                        Uint32(pair_ids_smem),
+                        s_lut,
+                        ia_i64,
+                        isf_i64,
+                        g_cnt,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.inter_local,
+                        self.inter_pad,
+                        5,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                        128,
+                    )
                 elif rate == Int32(6):
-                    _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 6, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 128)
+                    _bvt33_fc2_qmma_kloop(
+                        d_acc,
+                        w2_base_e,
+                        n32_w2,
+                        act_w,
+                        s_a,
+                        s_sfa,
+                        Uint32(pair_ids_smem),
+                        s_lut,
+                        ia_i64,
+                        isf_i64,
+                        g_cnt,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.inter_local,
+                        self.inter_pad,
+                        6,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                        128,
+                    )
                 else:
-                    _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 7, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 128)
+                    _bvt33_fc2_qmma_kloop(
+                        d_acc,
+                        w2_base_e,
+                        n32_w2,
+                        act_w,
+                        s_a,
+                        s_sfa,
+                        Uint32(pair_ids_smem),
+                        s_lut,
+                        ia_i64,
+                        isf_i64,
+                        g_cnt,
+                        tid,
+                        lane,
+                        ld_r,
+                        ld_c_hi,
+                        ld_swz,
+                        sfa_row_lane,
+                        self.inter_local,
+                        self.inter_pad,
+                        7,
+                        self.lut_entries,
+                        self.sign_xor_mode,
+                        self.rate_s_bits_packed,
+                        128,
+                    )
                 cute.arch.sync_threads()
 
                 g_id = lane >> Int32(2)
@@ -3083,16 +6019,24 @@ class Bvt33DecodeLayerKernel:
                 if act_w:
                     for ni in cutlass.range_constexpr(4):
                         c = cb + Int32(ni * 8)
-                        s0 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c) * Int64(2))
-                        s1 = b3_ld_nc_f16_as_f32(rs_base + Int64(col_eff + c + Int32(1)) * Int64(2))
+                        s0 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c) * Int64(2)
+                        )
+                        s1 = b3_ld_nc_f16_as_f32(
+                            rs_base + Int64(col_eff + c + Int32(1)) * Int64(2)
+                        )
                         b3_st_shared_u32(
                             s_a + Uint32((r0 * Int32(128) + c) * Int32(2)),
-                            pack_f32x2_to_bfloat2(d_acc[ni * 4 + 0] * s0, d_acc[ni * 4 + 1] * s1),
+                            pack_f32x2_to_bfloat2(
+                                d_acc[ni * 4 + 0] * s0, d_acc[ni * 4 + 1] * s1
+                            ),
                         )
                         if const_expr(self.max_group_rows > 8):
                             b3_st_shared_u32(
                                 s_a + Uint32((r1 * Int32(128) + c) * Int32(2)),
-                                pack_f32x2_to_bfloat2(d_acc[ni * 4 + 2] * s0, d_acc[ni * 4 + 3] * s1),
+                                pack_f32x2_to_bfloat2(
+                                    d_acc[ni * 4 + 2] * s0, d_acc[ni * 4 + 3] * s1
+                                ),
                             )
                 cute.arch.sync_threads()
                 rr = warp
@@ -3100,11 +6044,18 @@ class Bvt33DecodeLayerKernel:
                     pair_r = b3_ld_shared_i32(Uint32(pair_ids_smem + (rr << Int32(2))))
                     if (not is_n64) or (lane < Int32(16)):
                         v0, v1 = b3_ld_shared_v2_u32(
-                            s_a + Uint32((rr * Int32(128) + (lane << Int32(2))) * Int32(2))
+                            s_a
+                            + Uint32((rr * Int32(128) + (lane << Int32(2))) * Int32(2))
                         )
                         b3_st_global_v2_u32(
-                            ro_i64 + (Int64(pair_r) * Int64(self.hidden_size) + Int64(col_eff + (lane << Int32(2)))) * Int64(2),
-                            v0, v1,
+                            ro_i64
+                            + (
+                                Int64(pair_r) * Int64(self.hidden_size)
+                                + Int64(col_eff + (lane << Int32(2)))
+                            )
+                            * Int64(2),
+                            v0,
+                            v1,
                         )
                     rr += Int32(4)
                 h_i += Int32(1)
@@ -3150,22 +6101,182 @@ class Bvt33DecodeLayerKernel:
         for ii in cutlass.range_constexpr(16):
             d_acc[ii] = Float32(0.0)
         _bvt33_m16_stage_a_inter(
-            s_a, s_sfa, Uint32(pair_ids_smem), ia_i64, isf_i64, g_cnt, tid, Int32(0), Int32(0), self.inter_pad, 256
+            s_a,
+            s_sfa,
+            Uint32(pair_ids_smem),
+            ia_i64,
+            isf_i64,
+            g_cnt,
+            tid,
+            Int32(0),
+            Int32(0),
+            self.inter_pad,
+            256,
         )
         n32_w2 = tile_t * Int32(8) + warp
         act_w = cutlass.Boolean(True)
         if rate == Int32(0):
-            _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 0, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 256)
+            _bvt33_fc2_qmma_kloop(
+                d_acc,
+                w2_base_e,
+                n32_w2,
+                act_w,
+                s_a,
+                s_sfa,
+                Uint32(pair_ids_smem),
+                s_lut,
+                ia_i64,
+                isf_i64,
+                g_cnt,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.inter_local,
+                self.inter_pad,
+                0,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+                256,
+            )
         elif rate == Int32(1):
-            _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 1, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 256)
+            _bvt33_fc2_qmma_kloop(
+                d_acc,
+                w2_base_e,
+                n32_w2,
+                act_w,
+                s_a,
+                s_sfa,
+                Uint32(pair_ids_smem),
+                s_lut,
+                ia_i64,
+                isf_i64,
+                g_cnt,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.inter_local,
+                self.inter_pad,
+                1,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+                256,
+            )
         elif rate == Int32(3):
-            _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 3, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 256)
+            _bvt33_fc2_qmma_kloop(
+                d_acc,
+                w2_base_e,
+                n32_w2,
+                act_w,
+                s_a,
+                s_sfa,
+                Uint32(pair_ids_smem),
+                s_lut,
+                ia_i64,
+                isf_i64,
+                g_cnt,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.inter_local,
+                self.inter_pad,
+                3,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+                256,
+            )
         elif rate == Int32(5):
-            _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 5, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 256)
+            _bvt33_fc2_qmma_kloop(
+                d_acc,
+                w2_base_e,
+                n32_w2,
+                act_w,
+                s_a,
+                s_sfa,
+                Uint32(pair_ids_smem),
+                s_lut,
+                ia_i64,
+                isf_i64,
+                g_cnt,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.inter_local,
+                self.inter_pad,
+                5,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+                256,
+            )
         elif rate == Int32(6):
-            _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 6, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 256)
+            _bvt33_fc2_qmma_kloop(
+                d_acc,
+                w2_base_e,
+                n32_w2,
+                act_w,
+                s_a,
+                s_sfa,
+                Uint32(pair_ids_smem),
+                s_lut,
+                ia_i64,
+                isf_i64,
+                g_cnt,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.inter_local,
+                self.inter_pad,
+                6,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+                256,
+            )
         else:
-            _bvt33_fc2_qmma_kloop(d_acc, w2_base_e, n32_w2, act_w, s_a, s_sfa, Uint32(pair_ids_smem), s_lut, ia_i64, isf_i64, g_cnt, tid, lane, ld_r, ld_c_hi, ld_swz, sfa_row_lane, self.inter_local, self.inter_pad, 7, self.lut_entries, self.sign_xor_mode, self.rate_s_bits_packed, 256)
+            _bvt33_fc2_qmma_kloop(
+                d_acc,
+                w2_base_e,
+                n32_w2,
+                act_w,
+                s_a,
+                s_sfa,
+                Uint32(pair_ids_smem),
+                s_lut,
+                ia_i64,
+                isf_i64,
+                g_cnt,
+                tid,
+                lane,
+                ld_r,
+                ld_c_hi,
+                ld_swz,
+                sfa_row_lane,
+                self.inter_local,
+                self.inter_pad,
+                7,
+                self.lut_entries,
+                self.sign_xor_mode,
+                self.rate_s_bits_packed,
+                256,
+            )
         cute.arch.sync_threads()
 
         # Store 16 x 256 BF16 (8,192 B <= 34,048 B) -> 32-lane coalesced 16B v4 stores!
@@ -3199,8 +6310,16 @@ class Bvt33DecodeLayerKernel:
                 Int32(s_a) + (rr * Int32(512)) + (lane << Int32(4))
             )
             st_global_v4_u32(
-                ro_i64 + (Int64(pair_r) * Int64(self.hidden_size) + Int64(col_start + (lane << Int32(3)))) * Int64(2),
-                q0, q1, q2, q3,
+                ro_i64
+                + (
+                    Int64(pair_r) * Int64(self.hidden_size)
+                    + Int64(col_start + (lane << Int32(3)))
+                )
+                * Int64(2),
+                q0,
+                q1,
+                q2,
+                q3,
             )
             rr += Int32(8)
 
@@ -3929,7 +7048,6 @@ class Bvt33DecodeLayerKernel:
             cute.arch.sync_threads()
         return ry0, ry1, ry2, ry3
 
-
     @cute.jit
     def __call__(
         self,
@@ -4459,7 +7577,9 @@ class Bvt33DecodeLayerKernel:
                     if cta < quant_ctas_p0:
                         wo_a_inv_rope_quant_mxfp8_cta(
                             load_arg_ptr(args_ptr, BVT33_ARG_ATTN_OUT, BFloat16),
-                            _flat(load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)),
+                            _flat(
+                                load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)
+                            ),
                             load_arg_ptr(args_ptr, BVT33_ARG_COS_SIN, Float32),
                             _sptr(work_ptr, Uint8, woa_xfp8_off),
                             _sptr(work_ptr, Uint8, woa_xsf_off),
@@ -4498,7 +7618,9 @@ class Bvt33DecodeLayerKernel:
                     if const_expr(self.is_small_m and self.use_smallm_n32_wo_a):
                         wo_a_smallm_n32_cta(
                             load_arg_ptr(args_ptr, BVT33_ARG_ATTN_OUT, BFloat16),
-                            _flat(load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)),
+                            _flat(
+                                load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)
+                            ),
                             load_arg_ptr(args_ptr, BVT33_ARG_COS_SIN, Float32),
                             load_arg_ptr(args_ptr, BVT33_ARG_WO_A_W, Uint8),
                             load_arg_ptr(args_ptr, BVT33_ARG_WO_A_S, Uint8),
@@ -4530,7 +7652,9 @@ class Bvt33DecodeLayerKernel:
                     elif const_expr(self.is_small_m):
                         wo_a_tile_cta(
                             load_arg_ptr(args_ptr, BVT33_ARG_ATTN_OUT, BFloat16),
-                            _flat(load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)),
+                            _flat(
+                                load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)
+                            ),
                             load_arg_ptr(args_ptr, BVT33_ARG_COS_SIN, Float32),
                             load_arg_ptr(args_ptr, BVT33_ARG_WO_A_W, Uint8),
                             load_arg_ptr(args_ptr, BVT33_ARG_WO_A_S, Uint8),
@@ -4590,7 +7714,9 @@ class Bvt33DecodeLayerKernel:
                     else:
                         wo_a_midm_smem_cta(
                             load_arg_ptr(args_ptr, BVT33_ARG_ATTN_OUT, BFloat16),
-                            _flat(load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)),
+                            _flat(
+                                load_arg_ptr(args_ptr, BVT33_ARG_POSITIONS, Int64, 8)
+                            ),
                             load_arg_ptr(args_ptr, BVT33_ARG_COS_SIN, Float32),
                             load_arg_ptr(args_ptr, BVT33_ARG_WO_A_W, Uint8),
                             load_arg_ptr(args_ptr, BVT33_ARG_WO_A_S, Uint8),
@@ -4661,7 +7787,9 @@ class Bvt33DecodeLayerKernel:
                             load_arg_ptr(args_ptr, BVT33_ARG_RESID_IN, BFloat16),
                             load_arg_ptr(args_ptr, BVT33_ARG_ATTN_FN, fn_dt),
                             _flat(
-                                load_arg_ptr(args_ptr, BVT33_ARG_ATTN_SCALE, Float32, 4),
+                                load_arg_ptr(
+                                    args_ptr, BVT33_ARG_ATTN_SCALE, Float32, 4
+                                ),
                                 16,
                             ),
                             _flat(
@@ -5353,7 +8481,9 @@ class Bvt33DecodeLayerKernel:
                                 )
                             else:
                                 mhc_post_update_contract_tile_warp(
-                                    load_arg_ptr(args_ptr, BVT33_ARG_RESID_IN, BFloat16),
+                                    load_arg_ptr(
+                                        args_ptr, BVT33_ARG_RESID_IN, BFloat16
+                                    ),
                                     _sptr(work_ptr, BFloat16, layout.resid_mid_off),
                                     _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
                                     _sptr(work_ptr, Float32, layout.tile_sq_off),
@@ -5420,37 +8550,45 @@ class Bvt33DecodeLayerKernel:
                                         + (tid << Int32(4))
                                     )
                                     rmsnorm_bvt33_mxfp8_tile_warp(
-    _sptr(
+                                        _sptr(
                                             work_ptr, BFloat16, layout.y_pre_norm_off
                                         ),
-    _sptr(work_ptr, Float32, layout.tile_sq_off),
-    load_arg_ptr(
+                                        _sptr(work_ptr, Float32, layout.tile_sq_off),
+                                        load_arg_ptr(
                                             args_ptr, BVT33_ARG_FFN_NORM_W, norm_dt
                                         ),
-    _sptr(
+                                        _sptr(
                                             work_ptr, BFloat16, layout.y_ffn_norm_off
                                         ),
-    _flat(
+                                        _flat(
                                             _sptr(
                                                 work_ptr, Uint32, layout.y_ffn_fp8_off
                                             ),
                                             32,
                                         ),
-    _flat(
+                                        _flat(
                                             _sptr(work_ptr, Uint8, layout.y_ffn_sf_off),
                                             32,
                                         ),
-    _flat(_sptr(work_ptr, Uint32, layout.bvt_a_fp8_off), 32),
-    _flat(_sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32),
-    r_reg,
-    tile_t_p1,
-    lane,
-    hidden_size=self.hidden_size,
-    num_tiles=self.num_tiles,
-    norm_eps=self.norm_eps,
-    norm_is_bf16=self.norm_is_bf16,
-    emit_unrotated_mxfp8=self.has_shared_expert,
-    apply_h128_in=self.apply_h128_in,
+                                        _flat(
+                                            _sptr(
+                                                work_ptr, Uint32, layout.bvt_a_fp8_off
+                                            ),
+                                            32,
+                                        ),
+                                        _flat(
+                                            _sptr(work_ptr, Uint8, layout.bvt_a_sf_off),
+                                            32,
+                                        ),
+                                        r_reg,
+                                        tile_t_p1,
+                                        lane,
+                                        hidden_size=self.hidden_size,
+                                        num_tiles=self.num_tiles,
+                                        norm_eps=self.norm_eps,
+                                        norm_is_bf16=self.norm_is_bf16,
+                                        emit_unrotated_mxfp8=self.has_shared_expert,
+                                        apply_h128_in=self.apply_h128_in,
                                         use_reg_y=True,
                                         reg_y0=p1_ry0,
                                         reg_y1=p1_ry1,
@@ -5462,30 +8600,35 @@ class Bvt33DecodeLayerKernel:
                             r_n = sub_r_p1 * Int32(self.num_warps) + warp
                             while r_n < rows:
                                 rmsnorm_bvt33_mxfp8_tile_warp(
-    _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
-    _sptr(work_ptr, Float32, layout.tile_sq_off),
-    load_arg_ptr(
+                                    _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
+                                    _sptr(work_ptr, Float32, layout.tile_sq_off),
+                                    load_arg_ptr(
                                         args_ptr, BVT33_ARG_FFN_NORM_W, norm_dt
                                     ),
-    _sptr(work_ptr, BFloat16, layout.y_ffn_norm_off),
-    _flat(
+                                    _sptr(work_ptr, BFloat16, layout.y_ffn_norm_off),
+                                    _flat(
                                         _sptr(work_ptr, Uint32, layout.y_ffn_fp8_off),
                                         32,
                                     ),
-    _flat(
+                                    _flat(
                                         _sptr(work_ptr, Uint8, layout.y_ffn_sf_off), 32
                                     ),
-    _flat(_sptr(work_ptr, Uint32, layout.bvt_a_fp8_off), 32),
-    _flat(_sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32),
-    r_n,
-    tile_t_p1,
-    lane,
-    hidden_size=self.hidden_size,
-    num_tiles=self.num_tiles,
-    norm_eps=self.norm_eps,
-    norm_is_bf16=self.norm_is_bf16,
-    emit_unrotated_mxfp8=self.has_shared_expert,
-    apply_h128_in=self.apply_h128_in,
+                                    _flat(
+                                        _sptr(work_ptr, Uint32, layout.bvt_a_fp8_off),
+                                        32,
+                                    ),
+                                    _flat(
+                                        _sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32
+                                    ),
+                                    r_n,
+                                    tile_t_p1,
+                                    lane,
+                                    hidden_size=self.hidden_size,
+                                    num_tiles=self.num_tiles,
+                                    norm_eps=self.norm_eps,
+                                    norm_is_bf16=self.norm_is_bf16,
+                                    emit_unrotated_mxfp8=self.has_shared_expert,
+                                    apply_h128_in=self.apply_h128_in,
                                 )
                                 r_n += r_stride
                         if sub_r_p1 == Int32(0) and tid == Int32(0):
@@ -5552,37 +8695,45 @@ class Bvt33DecodeLayerKernel:
                                         + (tid << Int32(4))
                                     )
                                     rmsnorm_bvt33_mxfp8_tile_warp(
-    _sptr(
+                                        _sptr(
                                             work_ptr, BFloat16, layout.y_pre_norm_off
                                         ),
-    _sptr(work_ptr, Float32, layout.tile_sq_off),
-    load_arg_ptr(
+                                        _sptr(work_ptr, Float32, layout.tile_sq_off),
+                                        load_arg_ptr(
                                             args_ptr, BVT33_ARG_FFN_NORM_W, norm_dt
                                         ),
-    _sptr(
+                                        _sptr(
                                             work_ptr, BFloat16, layout.y_ffn_norm_off
                                         ),
-    _flat(
+                                        _flat(
                                             _sptr(
                                                 work_ptr, Uint32, layout.y_ffn_fp8_off
                                             ),
                                             32,
                                         ),
-    _flat(
+                                        _flat(
                                             _sptr(work_ptr, Uint8, layout.y_ffn_sf_off),
                                             32,
                                         ),
-    _flat(_sptr(work_ptr, Uint32, layout.bvt_a_fp8_off), 32),
-    _flat(_sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32),
-    r_reg_m,
-    tile_t_p1,
-    lane,
-    hidden_size=self.hidden_size,
-    num_tiles=self.num_tiles,
-    norm_eps=self.norm_eps,
-    norm_is_bf16=self.norm_is_bf16,
-    emit_unrotated_mxfp8=self.has_shared_expert,
-    apply_h128_in=self.apply_h128_in,
+                                        _flat(
+                                            _sptr(
+                                                work_ptr, Uint32, layout.bvt_a_fp8_off
+                                            ),
+                                            32,
+                                        ),
+                                        _flat(
+                                            _sptr(work_ptr, Uint8, layout.bvt_a_sf_off),
+                                            32,
+                                        ),
+                                        r_reg_m,
+                                        tile_t_p1,
+                                        lane,
+                                        hidden_size=self.hidden_size,
+                                        num_tiles=self.num_tiles,
+                                        norm_eps=self.norm_eps,
+                                        norm_is_bf16=self.norm_is_bf16,
+                                        emit_unrotated_mxfp8=self.has_shared_expert,
+                                        apply_h128_in=self.apply_h128_in,
                                         use_reg_y=True,
                                         reg_y0=p1_ry0,
                                         reg_y1=p1_ry1,
@@ -5594,30 +8745,35 @@ class Bvt33DecodeLayerKernel:
                             r_n = sub_r_p1 * Int32(self.num_warps) + warp
                             while r_n < rows:
                                 rmsnorm_bvt33_mxfp8_tile_warp(
-    _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
-    _sptr(work_ptr, Float32, layout.tile_sq_off),
-    load_arg_ptr(
+                                    _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
+                                    _sptr(work_ptr, Float32, layout.tile_sq_off),
+                                    load_arg_ptr(
                                         args_ptr, BVT33_ARG_FFN_NORM_W, norm_dt
                                     ),
-    _sptr(work_ptr, BFloat16, layout.y_ffn_norm_off),
-    _flat(
+                                    _sptr(work_ptr, BFloat16, layout.y_ffn_norm_off),
+                                    _flat(
                                         _sptr(work_ptr, Uint32, layout.y_ffn_fp8_off),
                                         32,
                                     ),
-    _flat(
+                                    _flat(
                                         _sptr(work_ptr, Uint8, layout.y_ffn_sf_off), 32
                                     ),
-    _flat(_sptr(work_ptr, Uint32, layout.bvt_a_fp8_off), 32),
-    _flat(_sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32),
-    r_n,
-    tile_t_p1,
-    lane,
-    hidden_size=self.hidden_size,
-    num_tiles=self.num_tiles,
-    norm_eps=self.norm_eps,
-    norm_is_bf16=self.norm_is_bf16,
-    emit_unrotated_mxfp8=self.has_shared_expert,
-    apply_h128_in=self.apply_h128_in,
+                                    _flat(
+                                        _sptr(work_ptr, Uint32, layout.bvt_a_fp8_off),
+                                        32,
+                                    ),
+                                    _flat(
+                                        _sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32
+                                    ),
+                                    r_n,
+                                    tile_t_p1,
+                                    lane,
+                                    hidden_size=self.hidden_size,
+                                    num_tiles=self.num_tiles,
+                                    norm_eps=self.norm_eps,
+                                    norm_is_bf16=self.norm_is_bf16,
+                                    emit_unrotated_mxfp8=self.has_shared_expert,
+                                    apply_h128_in=self.apply_h128_in,
                                 )
                                 r_n += r_stride_m
                         if sub_r_p1 == Int32(0) and tid == Int32(0):
@@ -5885,23 +9041,23 @@ class Bvt33DecodeLayerKernel:
                 nt_step = grid_ctas * Int32(self.num_warps)
                 while nt_idx < total_norm_tasks:
                     rmsnorm_bvt33_mxfp8_tile_warp(
-    _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
-    _sptr(work_ptr, Float32, layout.tile_sq_off),
-    load_arg_ptr(args_ptr, BVT33_ARG_FFN_NORM_W, norm_dt),
-    _sptr(work_ptr, BFloat16, layout.y_ffn_norm_off),
-    _flat(_sptr(work_ptr, Uint32, layout.y_ffn_fp8_off), 32),
-    _flat(_sptr(work_ptr, Uint8, layout.y_ffn_sf_off), 32),
-    _flat(_sptr(work_ptr, Uint32, layout.bvt_a_fp8_off), 32),
-    _flat(_sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32),
-    nt_idx // Int32(self.num_tiles),
-    nt_idx % Int32(self.num_tiles),
-    lane,
-    hidden_size=self.hidden_size,
-    num_tiles=self.num_tiles,
-    norm_eps=self.norm_eps,
-    norm_is_bf16=self.norm_is_bf16,
-    emit_unrotated_mxfp8=self.has_shared_expert,
-    apply_h128_in=self.apply_h128_in,
+                        _sptr(work_ptr, BFloat16, layout.y_pre_norm_off),
+                        _sptr(work_ptr, Float32, layout.tile_sq_off),
+                        load_arg_ptr(args_ptr, BVT33_ARG_FFN_NORM_W, norm_dt),
+                        _sptr(work_ptr, BFloat16, layout.y_ffn_norm_off),
+                        _flat(_sptr(work_ptr, Uint32, layout.y_ffn_fp8_off), 32),
+                        _flat(_sptr(work_ptr, Uint8, layout.y_ffn_sf_off), 32),
+                        _flat(_sptr(work_ptr, Uint32, layout.bvt_a_fp8_off), 32),
+                        _flat(_sptr(work_ptr, Uint8, layout.bvt_a_sf_off), 32),
+                        nt_idx // Int32(self.num_tiles),
+                        nt_idx % Int32(self.num_tiles),
+                        lane,
+                        hidden_size=self.hidden_size,
+                        num_tiles=self.num_tiles,
+                        norm_eps=self.norm_eps,
+                        norm_is_bf16=self.norm_is_bf16,
+                        emit_unrotated_mxfp8=self.has_shared_expert,
+                        apply_h128_in=self.apply_h128_in,
                     )
                     nt_idx += nt_step
                 if cta == Int32(0):
@@ -7462,7 +10618,9 @@ class Bvt33DecodeLayerKernel:
             corr_bias_p = load_arg_ptr(args_ptr, BVT33_ARG_CORR_BIAS, bias_dt)
             img_bias_p = load_arg_ptr(args_ptr, BVT33_ARG_IMG_BIAS, bias_dt)
             img_mask_t = _flat(load_arg_ptr(args_ptr, BVT33_ARG_IMG_MASK, Uint8, 1), 20)
-            num_valid_t = _flat(load_arg_ptr(args_ptr, BVT33_ARG_NUM_VALID, Int32, 4), 8)
+            num_valid_t = _flat(
+                load_arg_ptr(args_ptr, BVT33_ARG_NUM_VALID, Int32, 4), 8
+            )
             rt_i = cta
             while rt_i < Int32(router_ctas):
                 if const_expr(self.is_small_m):
@@ -7739,8 +10897,12 @@ class Bvt33DecodeLayerKernel:
                 )
                 if avail_with_sh < Int32(64):
                     avail_with_sh = Int32(64)
-                slot_cap = cutlass.min(avail_with_sh, Int32(_BVT33_FC1_SPLITK_BUF_SLOTS))
-                slot_cap_hi = cutlass.min(grid_eff_fc1, Int32(_BVT33_FC1_SPLITK_BUF_SLOTS))
+                slot_cap = cutlass.min(
+                    avail_with_sh, Int32(_BVT33_FC1_SPLITK_BUF_SLOTS)
+                )
+                slot_cap_hi = cutlass.min(
+                    grid_eff_fc1, Int32(_BVT33_FC1_SPLITK_BUF_SLOTS)
+                )
                 if const_expr(self.n_k64_fc1 == 80) and (grid_ctas >= Int32(256)):
                     if total_fc1_base * Int32(16) <= slot_cap:
                         eff_fc1_sk = Int32(16)
@@ -7769,7 +10931,9 @@ class Bvt33DecodeLayerKernel:
                     ceil_sl = (Int32(self.n_k64_fc1) + raw_sk - Int32(1)) // raw_sk
                     eff_fc1_sk = (Int32(self.n_k64_fc1) + ceil_sl - Int32(1)) // ceil_sl
                     if total_fc1_base * eff_fc1_sk > Int32(_BVT33_FC1_SPLITK_BUF_SLOTS):
-                        eff_fc1_sk = Int32(_BVT33_FC1_SPLITK_BUF_SLOTS) // total_fc1_base
+                        eff_fc1_sk = (
+                            Int32(_BVT33_FC1_SPLITK_BUF_SLOTS) // total_fc1_base
+                        )
                         if eff_fc1_sk < Int32(1):
                             eff_fc1_sk = Int32(1)
 
@@ -8137,7 +11301,9 @@ class Bvt33DecodeLayerKernel:
                     expert_g = Int32(-1)
                     g_cnt = Int32(0)
                     if use_reg_rt:
-                        expert_g = ld_shared_u32(reg_eid_smem + (g_idx << Int32(2))).to(Int32)
+                        expert_g = ld_shared_u32(reg_eid_smem + (g_idx << Int32(2))).to(
+                            Int32
+                        )
                         pmask_lo = ld_shared_u32(reg_mask_smem + (g_idx << Int32(2)))
                         pmask_hi = ld_shared_u32(reg_mask_hi_smem + (g_idx << Int32(2)))
                         if tid == Int32(0):
@@ -8147,27 +11313,44 @@ class Bvt33DecodeLayerKernel:
                                 b = _ctz_u32(mlo)
                                 mlo = mlo & (mlo - Uint32(1))
                                 if cnt_l < Int32(self.max_group_rows):
-                                    st_shared_u32(pair_ids_smem + (cnt_l << Int32(2)), b.to(Uint32))
-                                    st_shared_u32(tok_ids_smem + (cnt_l << Int32(2)), (b // Int32(self.top_k)).to(Uint32))
+                                    st_shared_u32(
+                                        pair_ids_smem + (cnt_l << Int32(2)),
+                                        b.to(Uint32),
+                                    )
+                                    st_shared_u32(
+                                        tok_ids_smem + (cnt_l << Int32(2)),
+                                        (b // Int32(self.top_k)).to(Uint32),
+                                    )
                                     cnt_l += Int32(1)
                             mhi = pmask_hi
                             while mhi != Uint32(0):
                                 b = _ctz_u32(mhi) + Int32(32)
                                 mhi = mhi & (mhi - Uint32(1))
                                 if cnt_l < Int32(self.max_group_rows):
-                                    st_shared_u32(pair_ids_smem + (cnt_l << Int32(2)), b.to(Uint32))
-                                    st_shared_u32(tok_ids_smem + (cnt_l << Int32(2)), (b // Int32(self.top_k)).to(Uint32))
+                                    st_shared_u32(
+                                        pair_ids_smem + (cnt_l << Int32(2)),
+                                        b.to(Uint32),
+                                    )
+                                    st_shared_u32(
+                                        tok_ids_smem + (cnt_l << Int32(2)),
+                                        (b // Int32(self.top_k)).to(Uint32),
+                                    )
                                     cnt_l += Int32(1)
                             smem_flag[2] = cnt_l
                             pad_i = cnt_l
                             while pad_i < Int32(16):
-                                st_shared_u32(tok_ids_smem + (pad_i << Int32(2)), Uint32(0xFFFFFFFF))
+                                st_shared_u32(
+                                    tok_ids_smem + (pad_i << Int32(2)),
+                                    Uint32(0xFFFFFFFF),
+                                )
                                 pad_i += Int32(1)
                         cute.arch.sync_threads()
                         g_cnt = smem_flag[2]
                     else:
                         expert_g = Int32(route_meta_t[Int64(1) + Int64(g_idx)])
-                        g_cnt = Int32(route_meta_t[Int64(1 + self.max_pairs) + Int64(g_idx)])
+                        g_cnt = Int32(
+                            route_meta_t[Int64(1 + self.max_pairs) + Int64(g_idx)]
+                        )
                         if tid < Int32(16):
                             if tid < g_cnt:
                                 p_val = Int32(
@@ -8177,10 +11360,17 @@ class Bvt33DecodeLayerKernel:
                                         + Int64(tid)
                                     ]
                                 )
-                                st_shared_u32(pair_ids_smem + (tid << Int32(2)), p_val.to(Uint32))
-                                st_shared_u32(tok_ids_smem + (tid << Int32(2)), (p_val // Int32(self.top_k)).to(Uint32))
+                                st_shared_u32(
+                                    pair_ids_smem + (tid << Int32(2)), p_val.to(Uint32)
+                                )
+                                st_shared_u32(
+                                    tok_ids_smem + (tid << Int32(2)),
+                                    (p_val // Int32(self.top_k)).to(Uint32),
+                                )
                             else:
-                                st_shared_u32(tok_ids_smem + (tid << Int32(2)), Uint32(0xFFFFFFFF))
+                                st_shared_u32(
+                                    tok_ids_smem + (tid << Int32(2)), Uint32(0xFFFFFFFF)
+                                )
                         cute.arch.sync_threads()
 
                     if expert_g >= Int32(0) and g_cnt > Int32(0):
@@ -8922,13 +12112,25 @@ class Bvt33DecodeLayerKernel:
                             if expert_g >= Int32(0) and g_cnt > Int32(0):
                                 if const_expr(self.is_small_m):
                                     self._run_bvt33_fc2_smallm_task(
-                                        _sptr(work_ptr, Uint8, layout.moe_inter_fp8_off),
+                                        _sptr(
+                                            work_ptr, Uint8, layout.moe_inter_fp8_off
+                                        ),
                                         _sptr(work_ptr, Uint8, layout.moe_inter_sf_off),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_CODES, Uint8),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_OFFSETS, Int64, 8),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_RATES, Uint8, 1),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_SCALES, Uint16, 2),
-                                        _sptr(work_ptr, BFloat16, layout.fc2_routes_off),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_CODES, Uint8
+                                        ),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_OFFSETS, Int64, 8
+                                        ),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_RATES, Uint8, 1
+                                        ),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_SCALES, Uint16, 2
+                                        ),
+                                        _sptr(
+                                            work_ptr, BFloat16, layout.fc2_routes_off
+                                        ),
                                         smem_base,
                                         s_lut,
                                         expert_g,
@@ -8942,13 +12144,25 @@ class Bvt33DecodeLayerKernel:
                                     )
                                 else:
                                     self._run_bvt33_fc2_midm_task(
-                                        _sptr(work_ptr, Uint8, layout.moe_inter_fp8_off),
+                                        _sptr(
+                                            work_ptr, Uint8, layout.moe_inter_fp8_off
+                                        ),
                                         _sptr(work_ptr, Uint8, layout.moe_inter_sf_off),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_CODES, Uint8),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_OFFSETS, Int64, 8),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_RATES, Uint8, 1),
-                                        load_arg_ptr(args_ptr, BVT33_ARG_W2_SCALES, Uint16, 2),
-                                        _sptr(work_ptr, BFloat16, layout.fc2_routes_off),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_CODES, Uint8
+                                        ),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_OFFSETS, Int64, 8
+                                        ),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_RATES, Uint8, 1
+                                        ),
+                                        load_arg_ptr(
+                                            args_ptr, BVT33_ARG_W2_SCALES, Uint16, 2
+                                        ),
+                                        _sptr(
+                                            work_ptr, BFloat16, layout.fc2_routes_off
+                                        ),
                                         smem_base,
                                         s_lut,
                                         expert_g,
@@ -9558,10 +12772,14 @@ class Bvt33DecodeLayerKernel:
                                                 work_ptr, Float32, layout.tile_sq_off
                                             ),
                                             load_arg_ptr(
-                                                args_ptr, BVT33_ARG_STREAM_MEAN, BFloat16
+                                                args_ptr,
+                                                BVT33_ARG_STREAM_MEAN,
+                                                BFloat16,
                                             ),
                                             load_arg_ptr(
-                                                args_ptr, BVT33_ARG_HEAD_HIDDEN, BFloat16
+                                                args_ptr,
+                                                BVT33_ARG_HEAD_HIDDEN,
+                                                BFloat16,
                                             ),
                                             ffn_post_s,
                                             ffn_comb_s,
@@ -9774,7 +12992,9 @@ class Bvt33DecodeLayerKernel:
                                         ),
                                         _flat(
                                             load_arg_ptr(
-                                                args_ptr, BVT33_ARG_NEXT_Y_SF_ROWS, Uint8
+                                                args_ptr,
+                                                BVT33_ARG_NEXT_Y_SF_ROWS,
+                                                Uint8,
                                             ),
                                             32,
                                         ),
@@ -10465,7 +13685,9 @@ def _compile_bvt33_decode_cubin(
             for _ in range(BVT33_ARG_NUM_PTRS)
         ),
         *(Int64(0) for _ in range(BVT33_ARG_NUM_SCALARS)),
-        make_ptr(Uint8, 256, cute.AddressSpace.gmem, assumed_align=256),  # scratch (sync)
+        make_ptr(
+            Uint8, 256, cute.AddressSpace.gmem, assumed_align=256
+        ),  # scratch (sync)
         make_ptr(Uint8, 512, cute.AddressSpace.gmem, assumed_align=256),  # work_scratch
         Float32(1.0),  # routed_scaling_factor
         Int32(1),  # rows
@@ -10601,7 +13823,11 @@ def compile_bvt33_decode_layer(
     use_pdl: bool = True,
 ) -> Callable:
     """Compile and cache a single-launch persistent BVT33 HYB-E4M3 decode megakernel."""
-    if isinstance(rank, bool) or not isinstance(rank, int) or not 0 <= rank < world_size:
+    if (
+        isinstance(rank, bool)
+        or not isinstance(rank, int)
+        or not 0 <= rank < world_size
+    ):
         raise ValueError(f"rank {rank!r} out of [0, {world_size})")
     bundle = _compile_bvt33_decode_cubin(
         ordinal,
@@ -10758,9 +13984,7 @@ def compile_bvt33_decode_layer(
                 world_size=kernel.world_size,
                 tokens=m,
                 hidden_size=kernel.hidden_size,
-                two_shot=(
-                    kernel.transport == "rsag" or kernel.mlp_transport == "rsag"
-                ),
+                two_shot=(kernel.transport == "rsag" or kernel.mlp_transport == "rsag"),
                 num_banks=kernel.num_banks,
                 peer_table_address=peer_table_address,
                 signal_table_address=signal_table_address,
@@ -10774,15 +13998,11 @@ def compile_bvt33_decode_layer(
             )
 
         target_dev = resid_in.device
-        eff_stream = (
-            torch.cuda.current_stream(target_dev) if stream is None else stream
-        )
+        eff_stream = torch.cuda.current_stream(target_dev) if stream is None else stream
         nonlocal measured_bpsm
         if measured_bpsm is None:
             capturing = (
-                torch.cuda.is_current_stream_capturing()
-                if stream is None
-                else False
+                torch.cuda.is_current_stream_capturing() if stream is None else False
             )
             bpsm_q = query_persistent_blocks_per_sm(
                 compiled,

@@ -1389,8 +1389,6 @@ def rmsnorm_mxfp8_tile_warp(
                 scale_mma_u8_t[Int64(scale_mma_off)] = scale_u8
 
 
-
-
 @cute.jit
 def bvt33_h128_k32perm_mxfp8_warp8(
     vals_f: cute.Tensor,
@@ -1495,9 +1493,9 @@ def bvt33_h128_k32perm_mxfp8_warp8(
     word_base = Int64(row) * Int64(hidden_size // 4) + Int64(pack * Int32(2))
     st_global_v2_u32(get_ptr_as_int64(bvt_fp8_u32_t, word_base), w_lo, w_hi)
     if (lane & Int32(3)) == Int32(0):
-        bvt_sf_u8_t[
-            Int64(row) * Int64(hidden_size // 32) + Int64(pack >> Int32(2))
-        ] = ue.to(Uint8)
+        bvt_sf_u8_t[Int64(row) * Int64(hidden_size // 32) + Int64(pack >> Int32(2))] = (
+            ue.to(Uint8)
+        )
 
 
 @cute.jit

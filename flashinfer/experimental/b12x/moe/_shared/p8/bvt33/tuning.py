@@ -90,7 +90,14 @@ def bvt33_chunk_tokens(
             _BVT33_PREFILL_CHUNK_TOKENS,
         )
     if experts > 0 and hidden > 0 and intermediate > 0:
-        est_weight_bytes = int(experts) * (3 if gated else 2) * int(hidden) * int(intermediate) * 5 // 16
+        est_weight_bytes = (
+            int(experts)
+            * (3 if gated else 2)
+            * int(hidden)
+            * int(intermediate)
+            * 5
+            // 16
+        )
         if est_weight_bytes > _BVT33_WS_F32_L2_WEIGHT_BUDGET_BYTES:
             return _BVT33_PREFILL_CHUNK_TOKENS
     return min(
@@ -423,9 +430,7 @@ def _bvt33_runtime_auto_arm_for_chunk(
     if M <= int(query.regime1_max_m):
         min_8w_m = 6 if compact_sm else 16
         use_4w = (
-            (not query.gated)
-            or (M < min_8w_m)
-            or (M >= int(query.m16_w1_4w_min_m))
+            (not query.gated) or (M < min_8w_m) or (M >= int(query.m16_w1_4w_min_m))
         )
         return "m16_4w" if use_4w else "m16_8w"
     return "ws_fp16" if route_out_fp16 else "ws_f32"

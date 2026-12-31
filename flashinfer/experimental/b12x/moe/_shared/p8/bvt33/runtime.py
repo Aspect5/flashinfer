@@ -96,9 +96,7 @@ BVT33_PROGRAM_FACTORY = __name__ + ":compile_bvt33_programs"
 
 
 def _ptr_addr(addr: int):
-    return make_ptr(
-        cutlass.Uint8, int(addr), cute.AddressSpace.gmem, assumed_align=16
-    )
+    return make_ptr(cutlass.Uint8, int(addr), cute.AddressSpace.gmem, assumed_align=16)
 
 
 def _pick_n_rep(n_tiles: int, n_routes: int, target_ctas: int) -> int:
@@ -132,7 +130,11 @@ def _pin_ws_f32_accum_l2(
     """Pin L2-resident FP32 accumulation buffer via stream accessPolicyWindow."""
     if device.type != "cuda" or nbytes <= 0 or not torch.cuda.is_available():
         return False
-    ordinal = int(device.index) if device.index is not None else int(torch.cuda.current_device())
+    ordinal = (
+        int(device.index)
+        if device.index is not None
+        else int(torch.cuda.current_device())
+    )
     caps = _L2_PERSIST_CAPS.get(ordinal)
     try:
         if caps is None:
@@ -395,7 +397,16 @@ def _compile_bvt33_bundle(
             ),
             9,
             1,
-            (experts, topk, hidden, intermediate, *act_key, *codec_key, use_noalloc, use_pdl),
+            (
+                experts,
+                topk,
+                hidden,
+                intermediate,
+                *act_key,
+                *codec_key,
+                use_noalloc,
+                use_pdl,
+            ),
         )
         dec_w1_n16 = _c(
             "dec_w1_n16",
@@ -497,7 +508,15 @@ def _compile_bvt33_bundle(
             ),
             8,
             2,
-            (experts, hidden, intermediate, apply_h128_mid, *codec_key, use_noalloc, use_pdl),
+            (
+                experts,
+                hidden,
+                intermediate,
+                apply_h128_mid,
+                *codec_key,
+                use_noalloc,
+                use_pdl,
+            ),
         )
         dec_w2_32 = _c(
             "dec_w2_32",
@@ -518,7 +537,15 @@ def _compile_bvt33_bundle(
             ),
             8,
             2,
-            (experts, hidden, intermediate, apply_h128_mid, *codec_key, use_noalloc, use_pdl),
+            (
+                experts,
+                hidden,
+                intermediate,
+                apply_h128_mid,
+                *codec_key,
+                use_noalloc,
+                use_pdl,
+            ),
         )
         m16_w1_8w = _c(
             "m16_w1_8w",
@@ -980,6 +1007,7 @@ def bvt33_capacity_scratch_nbytes(spec: Bvt33ProgramSpec, tokens: int) -> int:
         arm=spec.arm,
     )[1]
 
+
 class Bvt33Pair8kNativeTPMoE:
     """100% Pure-CuTeDSL SM120 BVT v3.3 PAIR8K Routed MoE Runtime."""
 
@@ -1243,7 +1271,10 @@ class Bvt33Pair8kNativeTPMoE:
             raise ValueError(
                 f"tile_layout={self.tile_layout!r} requires intermediate % 128 == 0, got {self.intermediate}"
             )
-        if self.tile_layout == "hyb_n32k64" and resolved_xor not in ("hash_msb_d2", "pair_msb_swap"):
+        if self.tile_layout == "hyb_n32k64" and resolved_xor not in (
+            "hash_msb_d2",
+            "pair_msb_swap",
+        ):
             raise ValueError(
                 f"tile_layout='hyb_n32k64' requires explicit sign_xor_mode in ('hash_msb_d2', 'pair_msb_swap'); "
                 f"got {resolved_xor!r} (do NOT overload 'pair_msb')"
@@ -1251,6 +1282,7 @@ class Bvt33Pair8kNativeTPMoE:
         self.rate_s_bits = N32K64_RATE_SBITS_FLAGSHIP
         self.rate_s_bits_packed = N32K64_DEFAULT_SBITS_PACKED
         if self.tile_layout == "hyb_n32k64":
+
             def _parse_int_seq(key: str):
                 raw = metadata.get(key)
                 if raw is None or (isinstance(raw, str) and not raw.strip()):
@@ -1264,7 +1296,9 @@ class Bvt33Pair8kNativeTPMoE:
                 else:
                     val = raw
                 if not isinstance(val, (list, tuple)):
-                    raise ValueError(f"metadata[{key!r}] must be a list/tuple of ints; got {val!r}")
+                    raise ValueError(
+                        f"metadata[{key!r}] must be a list/tuple of ints; got {val!r}"
+                    )
                 return tuple(int(x) for x in val)
 
             hdr_rate_ids = _parse_int_seq("rate_ids")
@@ -1279,11 +1313,14 @@ class Bvt33Pair8kNativeTPMoE:
                 )
             hdr_s_bits = _parse_int_seq("rate_s_bits")
             self.rate_s_bits = (
-                tuple(hdr_s_bits) if hdr_s_bits is not None else N32K64_RATE_SBITS_FLAGSHIP
+                tuple(hdr_s_bits)
+                if hdr_s_bits is not None
+                else N32K64_RATE_SBITS_FLAGSHIP
             )
             self.rate_s_bits_packed = pack_n32k64_rate_sbits(self.rate_s_bits)
         allow_dual2 = (resolved_xor == "hyb_octant_dual2") or (
-            self.tile_layout in ("hyb_4x32", "hyb_n32k64") and resolved_xor == "pair_msb_swap"
+            self.tile_layout in ("hyb_4x32", "hyb_n32k64")
+            and resolved_xor == "pair_msb_swap"
         )
         w1_rates = validate_pair8k_expert_rates(
             self.w1_expert_rates, label="w1_expert_rates", allow_dual2=allow_dual2
@@ -1371,7 +1408,9 @@ class Bvt33Pair8kNativeTPMoE:
         self._compiled_by_spec: dict[tuple, Bvt33CompiledPrograms] = {}
         self._static_ptrs_key: tuple[int, ...] | None = None
         self._static_ptrs: tuple | None = None
-        self._scratch_ptr_cache: dict[tuple, tuple[dict[str, tuple[int, int]], int, dict]] = {}
+        self._scratch_ptr_cache: dict[
+            tuple, tuple[dict[str, tuple[int, int]], int, dict]
+        ] = {}
         self._default_launch_cache: tuple | None = None
 
     @property
@@ -1644,9 +1683,7 @@ class Bvt33Pair8kNativeTPMoE:
                 f"Bvt33 Regime 0 scratch (d_act_raw) supports R <= 128; got R={R} (M={M}, topk={self.topk})"
             )
         if regime == 2 and per_route_out:
-            raise ValueError(
-                "Bvt33 Regime 2 does not support per_route_out=True"
-            )
+            raise ValueError("Bvt33 Regime 2 does not support per_route_out=True")
         needs_full_ro = _needs_full_route_out(route_out_fp16, arm)
         uses_internal_route_buf = (
             (regime < 2) or (regime == 2 and route_out_fp16)
@@ -1742,7 +1779,10 @@ class Bvt33Pair8kNativeTPMoE:
                         and rep_w1 == 1
                     ):
                         gx = (self.intermediate + 31) // 32
-                        if self.tile_layout == "hyb_n32k64" and (self.hidden // 64) >= 8:
+                        if (
+                            self.tile_layout == "hyb_n32k64"
+                            and (self.hidden // 64) >= 8
+                        ):
                             # Fill 1 wave (<= 5 CTAs/SM) to eliminate tail waves!
                             if gx * R * 4 <= eff_sms * 5:
                                 split_k_w1 = 4
@@ -2266,8 +2306,14 @@ class Bvt33Pair8kNativeTPMoE:
         chunk_tokens = bvt33_chunk_tokens(
             regime1_max_m=self.regime1_max_m,
             route_out_fp16=eff_spec.route_out_fp16,
-            deterministic_prefill=(False if force_regime == 2 else self.deterministic_prefill),
-            arm=("ws_fp16" if (force_regime == 2 and eff_spec.route_out_fp16) else ("ws_f32" if force_regime == 2 else eff_spec.arm)),
+            deterministic_prefill=(
+                False if force_regime == 2 else self.deterministic_prefill
+            ),
+            arm=(
+                "ws_fp16"
+                if (force_regime == 2 and eff_spec.route_out_fp16)
+                else ("ws_f32" if force_regime == 2 else eff_spec.arm)
+            ),
             experts=self.experts,
             hidden=self.hidden,
             intermediate=self.intermediate,

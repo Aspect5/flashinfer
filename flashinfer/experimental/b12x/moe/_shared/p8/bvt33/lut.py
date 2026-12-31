@@ -22,8 +22,19 @@ MIN_LUT_ENTRIES = 16
 MAX_LUT_ENTRIES = 16384
 MAX_LUT_BYTES = MAX_LUT_ENTRIES * 2  # 32 KiB
 TILE_LAYOUTS: frozenset[str] = frozenset({"n16k128", "hyb_4x32", "hyb_n32k64"})
-SIGN_XOR_MODES: frozenset[str] = frozenset({"pair_msb", "pair_msb_swap", "none", "hyb_octant", "hyb_octant_dual2", "hash_msb_d2"})
-SUPPORTED_ACTIVATIONS: frozenset[str] = frozenset({"silu", GATED_RELU2, "clamped_relu2"})
+SIGN_XOR_MODES: frozenset[str] = frozenset(
+    {
+        "pair_msb",
+        "pair_msb_swap",
+        "none",
+        "hyb_octant",
+        "hyb_octant_dual2",
+        "hash_msb_d2",
+    }
+)
+SUPPORTED_ACTIVATIONS: frozenset[str] = frozenset(
+    {"silu", GATED_RELU2, "clamped_relu2"}
+)
 
 PAIR8K_RATE_ID_NAMES: dict[int, str] = {
     0: "r150",
@@ -195,7 +206,11 @@ def validate_pair8k_expert_rates(
         else np.asarray(rates)
     )
     unique_ids = tuple(sorted(int(r) for r in np.unique(arr)))
-    allowed = PAIR8K_SUPPORTED_RATE_IDS | PAIR8K_DUAL2_RATE_IDS if allow_dual2 else PAIR8K_SUPPORTED_RATE_IDS
+    allowed = (
+        PAIR8K_SUPPORTED_RATE_IDS | PAIR8K_DUAL2_RATE_IDS
+        if allow_dual2
+        else PAIR8K_SUPPORTED_RATE_IDS
+    )
     bad = [r for r in unique_ids if r not in allowed]
     if bad:
         detail = ", ".join(
@@ -220,7 +235,11 @@ def build_canonical_hyb_e4m3_octant_u16(
     for code in range(127):
         exp = (code >> 3) & 0xF
         man = code & 0x7
-        v = (man / 8.0) * (2.0**-6) if exp == 0 else (1.0 + man / 8.0) * (2.0 ** (exp - 7))
+        v = (
+            (man / 8.0) * (2.0**-6)
+            if exp == 0
+            else (1.0 + man / 8.0) * (2.0 ** (exp - 7))
+        )
         vals.append(v)
         codes.append(code)
     e4m3_vals = np.array(vals, dtype=np.float64)
@@ -238,7 +257,9 @@ def build_canonical_hyb_e4m3_octant_u16(
     flat = np.abs(pts.reshape(-1))
     s_idx = np.argmin(np.abs(e4m3_vals[None, :] - flat[:, None]), axis=1)
     c_u8 = e4m3_codes[s_idx].reshape(int(n_entries), 2).astype(np.uint8)
-    u16 = (c_u8[:, 0].astype(np.uint16) | (c_u8[:, 1].astype(np.uint16) << np.uint16(8))).astype(np.uint16)
+    u16 = (
+        c_u8[:, 0].astype(np.uint16) | (c_u8[:, 1].astype(np.uint16) << np.uint16(8))
+    ).astype(np.uint16)
     u16.setflags(write=False)
     return u16
 
@@ -255,7 +276,11 @@ def build_canonical_hyb_e4m3_u16(
     for code in range(127):
         exp = (code >> 3) & 0xF
         man = code & 0x7
-        v = (man / 8.0) * (2.0**-6) if exp == 0 else (1.0 + man / 8.0) * (2.0 ** (exp - 7))
+        v = (
+            (man / 8.0) * (2.0**-6)
+            if exp == 0
+            else (1.0 + man / 8.0) * (2.0 ** (exp - 7))
+        )
         vals.append(v)
         codes.append(code)
     e4m3_vals = np.array(vals, dtype=np.float64)
@@ -285,13 +310,20 @@ def build_canonical_hyb_e4m3_u16(
     if is_d4:
         c0, c1 = np.minimum(c0, c1), np.maximum(c0, c1)
     perm = np.argsort(
-        ((np.arange(int(n_entries), dtype=np.uint64) * np.uint64(0xCB622CEC)) & np.uint64(0xFFFFFFFF))
+        (
+            (np.arange(int(n_entries), dtype=np.uint64) * np.uint64(0xCB622CEC))
+            & np.uint64(0xFFFFFFFF)
+        )
     )
     c0, c1 = c0[perm], c1[perm]
-    out = (c0.astype(np.uint16) | (c1.astype(np.uint16) << np.uint16(8))).astype(np.uint16)
+    out = (c0.astype(np.uint16) | (c1.astype(np.uint16) << np.uint16(8))).astype(
+        np.uint16
+    )
     out.setflags(write=False)
     return out
 
 
-def build_canonical_hyb8k_d2_u16(n_entries: int = 4096, sigma: float = 16.0) -> np.ndarray:
+def build_canonical_hyb8k_d2_u16(
+    n_entries: int = 4096, sigma: float = 16.0
+) -> np.ndarray:
     return build_canonical_hyb_e4m3_u16(n_entries=n_entries, is_d4=False, sigma=sigma)

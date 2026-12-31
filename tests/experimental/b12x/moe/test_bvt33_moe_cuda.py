@@ -1544,10 +1544,12 @@ def test_bvt33_hyb_e4m3_regime0_fp16_overflow_guard_cuda():
     for r in rates:
         sb = N32K64_RATE_SB_BYTES[r]
         nb1, nb2 = n_n32_w1 * n_k64_w1 * sb, n_n32_w2 * n_k64_w2 * sb
-        w1_offs.append(c1); w2_offs.append(c2)
+        w1_offs.append(c1)
+        w2_offs.append(c2)
         w1_chunks.append(torch.randint(0, 256, (nb1,), dtype=torch.uint8))
         w2_chunks.append(torch.randint(0, 256, (nb2,), dtype=torch.uint8))
-        c1 += nb1; c2 += nb2
+        c1 += nb1
+        c2 += nb2
     tensors = {
         "w1_codes": torch.cat(w1_chunks),
         "w1_expert_offsets": torch.tensor(w1_offs, dtype=torch.int64),
@@ -1613,12 +1615,18 @@ def test_bvt33_hyb_e4m3_regime0_fp16_overflow_guard_cuda():
         rt(x, wts, ids, y0, scratch=scratch, force_regime=0)
         rt(x, wts, ids, y1, scratch=scratch, force_regime=1)
         torch.cuda.synchronize()
-        assert torch.isfinite(y0).all(), f"Regime 0 non-finite on E4M3=448 outlier at M={m_tok}"
-        assert torch.isfinite(y1).all(), f"Regime 1 non-finite on E4M3=448 outlier at M={m_tok}"
+        assert torch.isfinite(y0).all(), (
+            f"Regime 0 non-finite on E4M3=448 outlier at M={m_tok}"
+        )
+        assert torch.isfinite(y1).all(), (
+            f"Regime 1 non-finite on E4M3=448 outlier at M={m_tok}"
+        )
         cos = torch.nn.functional.cosine_similarity(
             y0.float().flatten(), y1.float().flatten(), dim=0
         ).item()
-        assert cos > 0.99, f"Regime 0 vs 1 drift on E4M3=448 outlier at M={m_tok}: cos={cos:.6f}"
+        assert cos > 0.99, (
+            f"Regime 0 vs 1 drift on E4M3=448 outlier at M={m_tok}: cos={cos:.6f}"
+        )
     # 2) Large uncapped SwiGLU activation stressing DecW2 s_x_h2 power-of-two normalization
     x_big = torch.randn((2, hidden), dtype=torch.bfloat16, device=dev) * 25.0
     ids2 = torch.randint(0, experts, (2, topk), dtype=torch.int32, device=dev)
@@ -1719,7 +1727,9 @@ def test_bvt33_hyb_e4m3_tail64_i576_e4m3_448_and_ws_f32_chunk2048_cuda():
     for m_tok in (1, 6, 32, 160):
         x = torch.randn((m_tok, hidden), dtype=torch.bfloat16, device=dev) * 0.25
         ids = torch.randint(0, experts, (m_tok, topk), dtype=torch.int32, device=dev)
-        wts = torch.softmax(torch.randn((m_tok, topk), dtype=torch.float32, device=dev), dim=-1)
+        wts = torch.softmax(
+            torch.randn((m_tok, topk), dtype=torch.float32, device=dev), dim=-1
+        )
         if m_tok <= 6:
             nb = rt.scratch_specs(dev, m_tok)[0].nbytes
             sc = torch.empty((nb,), dtype=torch.uint8, device=dev)
@@ -1727,22 +1737,41 @@ def test_bvt33_hyb_e4m3_tail64_i576_e4m3_448_and_ws_f32_chunk2048_cuda():
             y1 = rt(x, wts, ids, scratch=sc, force_regime=1)
             torch.cuda.synchronize()
             assert torch.isfinite(y0).all() and torch.isfinite(y1).all()
-            cos = torch.nn.functional.cosine_similarity(y0.float().flatten(), y1.float().flatten(), dim=0).item()
+            cos = torch.nn.functional.cosine_similarity(
+                y0.float().flatten(), y1.float().flatten(), dim=0
+            ).item()
             assert cos > 0.995, f"I=576 M={m_tok} R0 vs R1 cos={cos:.6f}"
         elif m_tok == 32:
             nb = rt.scratch_specs(dev, m_tok)[0].nbytes
             sc = torch.empty((nb,), dtype=torch.uint8, device=dev)
-            y4 = rt(x, wts, ids, scratch=sc, config=Bvt33LaunchConfig(arm="m16_4w", use_noalloc=True))
-            y8 = rt(x, wts, ids, scratch=sc, config=Bvt33LaunchConfig(arm="m16_8w", use_noalloc=True))
+            y4 = rt(
+                x,
+                wts,
+                ids,
+                scratch=sc,
+                config=Bvt33LaunchConfig(arm="m16_4w", use_noalloc=True),
+            )
+            y8 = rt(
+                x,
+                wts,
+                ids,
+                scratch=sc,
+                config=Bvt33LaunchConfig(arm="m16_8w", use_noalloc=True),
+            )
             torch.cuda.synchronize()
             assert torch.isfinite(y4).all() and torch.isfinite(y8).all()
-            cos = torch.nn.functional.cosine_similarity(y4.float().flatten(), y8.float().flatten(), dim=0).item()
+            cos = torch.nn.functional.cosine_similarity(
+                y4.float().flatten(), y8.float().flatten(), dim=0
+            ).item()
             assert cos > 0.999, f"I=576 M=32 4W vs 8W cos={cos:.6f}"
         else:
             cfg_f32 = Bvt33LaunchConfig(arm="ws_f32", use_noalloc=True)
             cfg_fp16 = Bvt33LaunchConfig(arm="ws_fp16", use_noalloc=True)
             cfg_m16 = Bvt33LaunchConfig(arm="m16_4w", use_noalloc=True)
-            nb = max(rt.scratch_specs(dev, m_tok, config=c)[0].nbytes for c in (cfg_f32, cfg_fp16, cfg_m16))
+            nb = max(
+                rt.scratch_specs(dev, m_tok, config=c)[0].nbytes
+                for c in (cfg_f32, cfg_fp16, cfg_m16)
+            )
             sc = torch.empty((nb,), dtype=torch.uint8, device=dev)
             y_f32 = rt(x, wts, ids, scratch=sc, config=cfg_f32)
             y_fp16 = rt(x, wts, ids, scratch=sc, config=cfg_fp16)
@@ -1750,7 +1779,10 @@ def test_bvt33_hyb_e4m3_tail64_i576_e4m3_448_and_ws_f32_chunk2048_cuda():
             torch.cuda.synchronize()
             assert torch.isfinite(y_f32).all() and torch.isfinite(y_fp16).all()
             assert torch.equal(y_m16, y_fp16)
-            rel = float((y_f32.float() - y_fp16.float()).norm() / y_fp16.float().norm().clamp(min=1e-6))
+            rel = float(
+                (y_f32.float() - y_fp16.float()).norm()
+                / y_fp16.float().norm().clamp(min=1e-6)
+            )
             assert rel < 2e-3, f"I=576 M=160 ws_f32 vs ws_fp16 rel_l2={rel:.6f}"
 
     # 2) Worst-case E4M3=448.0 LUT (0x7E7E) + extreme activation -> HFMA2 dot bounded by 25,088 < 65,504 (0 NaN/Inf!)
@@ -1778,7 +1810,9 @@ def test_bvt33_hyb_e4m3_tail64_i576_e4m3_448_and_ws_f32_chunk2048_cuda():
         regime1_max_m=128,
         use_pdl=True,
     )
-    sc448 = torch.empty((rt_448.scratch_specs(dev, 4)[0].nbytes,), dtype=torch.uint8, device=dev)
+    sc448 = torch.empty(
+        (rt_448.scratch_specs(dev, 4)[0].nbytes,), dtype=torch.uint8, device=dev
+    )
     x_ext = torch.zeros((4, hidden), dtype=torch.bfloat16, device=dev)
     x_ext[:, 0::128] = 1.74 * (128.0**0.5)
     ids4 = torch.randint(0, experts, (4, topk), dtype=torch.int32, device=dev)
@@ -1786,9 +1820,13 @@ def test_bvt33_hyb_e4m3_tail64_i576_e4m3_448_and_ws_f32_chunk2048_cuda():
     y0_448 = rt_448(x_ext, wts4, ids4, scratch=sc448, force_regime=0)
     y1_448 = rt_448(x_ext, wts4, ids4, scratch=sc448, force_regime=1)
     torch.cuda.synchronize()
-    assert torch.isfinite(y0_448).all(), "HFMA2 Regime 0 produced NaN/Inf on E4M3=448 LUT!"
+    assert torch.isfinite(y0_448).all(), (
+        "HFMA2 Regime 0 produced NaN/Inf on E4M3=448 LUT!"
+    )
     assert torch.isfinite(y1_448).all(), "Regime 1 produced NaN/Inf on E4M3=448 LUT!"
-    cos_448 = torch.nn.functional.cosine_similarity(y0_448.float().flatten(), y1_448.float().flatten(), dim=0).item()
+    cos_448 = torch.nn.functional.cosine_similarity(
+        y0_448.float().flatten(), y1_448.float().flatten(), dim=0
+    ).item()
     assert cos_448 > 0.995, f"E4M3=448 LUT R0 vs R1 mismatch: cos={cos_448:.6f}"
 
     # 3) Win 3: 2048-token L2-resident ws_f32 prefill chunking at M=4096 (2 chunks, reduced scratch) vs ws_fp16
@@ -1797,16 +1835,22 @@ def test_bvt33_hyb_e4m3_tail64_i576_e4m3_448_and_ws_f32_chunk2048_cuda():
     cfg_fp16 = Bvt33LaunchConfig(arm="ws_fp16", use_noalloc=True)
     nb_f32_2048 = rt.scratch_specs(dev, 2048, config=cfg_f32)[0].nbytes
     nb_f32_4096 = rt.scratch_specs(dev, M_big, config=cfg_f32)[0].nbytes
-    assert nb_f32_4096 == nb_f32_2048, f"ws_f32 scratch should cap at 2048 tokens: {nb_f32_4096} != {nb_f32_2048}"
+    assert nb_f32_4096 == nb_f32_2048, (
+        f"ws_f32 scratch should cap at 2048 tokens: {nb_f32_4096} != {nb_f32_2048}"
+    )
     nb_fp16_4096 = rt.scratch_specs(dev, M_big, config=cfg_fp16)[0].nbytes
     sc_f32 = torch.empty((nb_f32_4096,), dtype=torch.uint8, device=dev)
     sc_fp16 = torch.empty((nb_fp16_4096,), dtype=torch.uint8, device=dev)
     x_big = torch.randn((M_big, hidden), dtype=torch.bfloat16, device=dev) * 0.25
     ids_big = torch.randint(0, experts, (M_big, topk), dtype=torch.int32, device=dev)
-    wts_big = torch.softmax(torch.randn((M_big, topk), dtype=torch.float32, device=dev), dim=-1)
+    wts_big = torch.softmax(
+        torch.randn((M_big, topk), dtype=torch.float32, device=dev), dim=-1
+    )
     y_chunk = rt(x_big, wts_big, ids_big, scratch=sc_f32, config=cfg_f32)
     y_ref = rt(x_big, wts_big, ids_big, scratch=sc_fp16, config=cfg_fp16)
     torch.cuda.synchronize()
     assert torch.isfinite(y_chunk).all() and torch.isfinite(y_ref).all()
-    rel_big = float((y_chunk.float() - y_ref.float()).norm() / y_ref.float().norm().clamp(min=1e-6))
+    rel_big = float(
+        (y_chunk.float() - y_ref.float()).norm() / y_ref.float().norm().clamp(min=1e-6)
+    )
     assert rel_big < 2e-3, f"ws_f32 2048-chunk M=4096 vs ws_fp16 rel_l2={rel_big:.6f}"
