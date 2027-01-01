@@ -109,7 +109,8 @@ def _pick_n_rep(n_tiles: int, n_routes: int, target_ctas: int) -> int:
     return best
 
 
-_L2_PERSIST_CAPS: dict[int, tuple[int, int]] = {}
+_L2_PERSIST_MIN_HEADROOM_BYTES = 32 * 1024 * 1024
+_L2_PERSIST_CAPS: dict[int, tuple[int, int, int]] = {}
 _L2_PERSIST_LIMIT_SET: dict[int, int] = {}
 
 
@@ -120,6 +121,13 @@ def _access_policy_window_attr_id():
     if attr_id is not None:
         return attr_id
     return cuda.CUstreamAttrID.CU_LAUNCH_ATTRIBUTE_ACCESS_POLICY_WINDOW
+
+
+def _is_stream_capturing(stream: cuda.CUstream) -> bool:
+    st_cap, cap_status = cuda.cuStreamIsCapturing(stream)
+    if st_cap != cuda.CUresult.CUDA_SUCCESS:
+        return True
+    return cap_status != cuda.CUstreamCaptureStatus.CU_STREAM_CAPTURE_STATUS_NONE
 
 
 def _pin_ws_f32_accum_l2(
@@ -141,8 +149,12 @@ def _pin_ws_f32_accum_l2(
         if caps is None:
             st_dev, cu_dev = cuda.cuDeviceGet(ordinal)
             if st_dev != cuda.CUresult.CUDA_SUCCESS:
-                _L2_PERSIST_CAPS[ordinal] = (0, 0)
+                _L2_PERSIST_CAPS[ordinal] = (0, 0, 0)
                 return False
+            st_l2, l2_total = cuda.cuDeviceGetAttribute(
+                cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE,
+                cu_dev,
+            )
             st_p, max_p = cuda.cuDeviceGetAttribute(
                 cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE,
                 cu_dev,
@@ -152,44 +164,67 @@ def _pin_ws_f32_accum_l2(
                 cu_dev,
             )
             if (
-                st_p != cuda.CUresult.CUDA_SUCCESS
+                st_l2 != cuda.CUresult.CUDA_SUCCESS
+                or st_p != cuda.CUresult.CUDA_SUCCESS
                 or st_w != cuda.CUresult.CUDA_SUCCESS
+                or int(l2_total) <= 0
                 or int(max_p) <= 0
                 or int(max_w) <= 0
             ):
-                _L2_PERSIST_CAPS[ordinal] = (0, 0)
+                _L2_PERSIST_CAPS[ordinal] = (0, 0, 0)
                 return False
-            caps = (int(max_p), int(max_w))
+            caps = (int(l2_total), int(max_p), int(max_w))
             _L2_PERSIST_CAPS[ordinal] = caps
-        max_p, max_w = caps
-        if max_p <= 0 or max_w <= 0:
+        l2_total, max_p, max_w = caps
+        req = int(nbytes)
+        if (
+            l2_total <= 0
+            or max_p <= 0
+            or max_w <= 0
+            or req > max_p
+            or req > max_w
+            or (l2_total - req) < _L2_PERSIST_MIN_HEADROOM_BYTES
+        ):
             return False
-        pin_bytes = min(int(nbytes), max_p, max_w)
-        if pin_bytes <= 0:
-            return False
-        if _L2_PERSIST_LIMIT_SET.get(ordinal, 0) < pin_bytes:
+        prev_limit = _L2_PERSIST_LIMIT_SET.get(ordinal, 0)
+        raised_limit = False
+        if prev_limit < req:
+            if _is_stream_capturing(stream):
+                return False
             st_lim = cuda.cuCtxSetLimit(
-                cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, pin_bytes
+                cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, req
             )[0]
             if st_lim != cuda.CUresult.CUDA_SUCCESS:
                 return False
-            _L2_PERSIST_LIMIT_SET[ordinal] = pin_bytes
+            _L2_PERSIST_LIMIT_SET[ordinal] = req
+            raised_limit = True
         attr_val = cuda.CUstreamAttrValue()
         win = attr_val.accessPolicyWindow
         win.base_ptr = int(base_ptr)
-        win.num_bytes = int(pin_bytes)
+        win.num_bytes = req
         win.hitRatio = 1.0
         win.hitProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_PERSISTING
         win.missProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_STREAMING
         st = cuda.cuStreamSetAttribute(
             stream, _access_policy_window_attr_id(), attr_val
         )[0]
-        return st == cuda.CUresult.CUDA_SUCCESS
+        if st != cuda.CUresult.CUDA_SUCCESS:
+            if raised_limit and not _is_stream_capturing(stream):
+                st_restore = cuda.cuCtxSetLimit(
+                    cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, prev_limit
+                )[0]
+                if st_restore == cuda.CUresult.CUDA_SUCCESS:
+                    _L2_PERSIST_LIMIT_SET[ordinal] = prev_limit
+            return False
+        return True
     except Exception:
         return False
 
 
-def _reset_ws_f32_accum_l2(stream: cuda.CUstream) -> None:
+def _reset_ws_f32_accum_l2(
+    stream: cuda.CUstream,
+    device: torch.device | None = None,
+) -> None:
     try:
         attr_val = cuda.CUstreamAttrValue()
         win = attr_val.accessPolicyWindow
@@ -199,6 +234,29 @@ def _reset_ws_f32_accum_l2(stream: cuda.CUstream) -> None:
         win.hitProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_NORMAL
         win.missProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_NORMAL
         cuda.cuStreamSetAttribute(stream, _access_policy_window_attr_id(), attr_val)
+    except Exception:
+        pass
+    try:
+        if device is not None:
+            if device.type != "cuda":
+                return
+            ordinal = (
+                int(device.index)
+                if device.index is not None
+                else int(torch.cuda.current_device())
+            )
+        elif torch.cuda.is_available():
+            ordinal = int(torch.cuda.current_device())
+        else:
+            return
+        if _L2_PERSIST_LIMIT_SET.get(ordinal, 0) > 0 and not _is_stream_capturing(
+            stream
+        ):
+            st_lim = cuda.cuCtxSetLimit(
+                cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, 0
+            )[0]
+            if st_lim == cuda.CUresult.CUDA_SUCCESS:
+                _L2_PERSIST_LIMIT_SET[ordinal] = 0
     except Exception:
         pass
 
@@ -2195,7 +2253,7 @@ class Bvt33Pair8kNativeTPMoE:
                     caster(p_acc, _ptr(out_bf16), Int32(M), Int32(eff_sms), stream)
                 finally:
                     if pinned_l2:
-                        _reset_ws_f32_accum_l2(stream)
+                        _reset_ws_f32_accum_l2(stream, self.device)
                 return out_bf16
 
             if per_route_out:
