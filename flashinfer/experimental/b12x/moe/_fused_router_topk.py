@@ -311,50 +311,64 @@ def _max_u64(a: Uint64, b: Uint64, *, loc=None, ip=None) -> Uint64:
 
 
 @dsl_user_op
-def _warp_reduce_max_u64(val: Uint64, *, loc=None, ip=None) -> Uint64:
-    """Full 32-lane warp max over unsigned 64-bit packed (key_u32 << 16 | id)."""
-    return Uint64(
+def _warp_reduce_max_u64(
+    val: Uint64, *, with_owner: bool = False, loc=None, ip=None
+) -> Uint64 | tuple[Uint64, Int32]:
+    """Exact unsigned warp maximum, optionally with its owning lane.
+
+    The packed key spans both words. Restrict the low-word REDUX to
+    winners of the high word, preserving the remaining key bits and
+    the larger-expert-id tie break. Zero is neutral for unsigned max.
+    """
+    best = Uint64(
         llvm.inline_asm(
             T.i64(),
             [Uint64(val).ir_value(loc=loc, ip=ip)],
             """{
-                .reg .u64 acc, peer;
-                .reg .u32 lo, hi, plo, phi;
-                mov.u64 acc, $1;
-                mov.b64 {lo, hi}, acc;
-                shfl.sync.bfly.b32 plo, lo, 16, 0x1f, 0xffffffff;
-                shfl.sync.bfly.b32 phi, hi, 16, 0x1f, 0xffffffff;
-                mov.b64 peer, {plo, phi};
-                max.u64 acc, acc, peer;
-                mov.b64 {lo, hi}, acc;
-                shfl.sync.bfly.b32 plo, lo, 8, 0x1f, 0xffffffff;
-                shfl.sync.bfly.b32 phi, hi, 8, 0x1f, 0xffffffff;
-                mov.b64 peer, {plo, phi};
-                max.u64 acc, acc, peer;
-                mov.b64 {lo, hi}, acc;
-                shfl.sync.bfly.b32 plo, lo, 4, 0x1f, 0xffffffff;
-                shfl.sync.bfly.b32 phi, hi, 4, 0x1f, 0xffffffff;
-                mov.b64 peer, {plo, phi};
-                max.u64 acc, acc, peer;
-                mov.b64 {lo, hi}, acc;
-                shfl.sync.bfly.b32 plo, lo, 2, 0x1f, 0xffffffff;
-                shfl.sync.bfly.b32 phi, hi, 2, 0x1f, 0xffffffff;
-                mov.b64 peer, {plo, phi};
-                max.u64 acc, acc, peer;
-                mov.b64 {lo, hi}, acc;
-                shfl.sync.bfly.b32 plo, lo, 1, 0x1f, 0xffffffff;
-                shfl.sync.bfly.b32 phi, hi, 1, 0x1f, 0xffffffff;
-                mov.b64 peer, {plo, phi};
-                max.u64 $0, acc, peer;
+                .reg .u32 lo, hi, max_lo, max_hi;
+                .reg .pred p;
+                mov.b64 {lo, hi}, $1;
+                redux.sync.max.u32 max_hi, hi, 0xffffffff;
+                setp.eq.u32 p, hi, max_hi;
+                selp.b32 lo, lo, 0, p;
+                redux.sync.max.u32 max_lo, lo, 0xffffffff;
+                mov.b64 $0, {max_lo, max_hi};
             }""",
             "=l,l",
-            has_side_effects=False,
+            has_side_effects=True,
             is_align_stack=False,
             asm_dialect=llvm.AsmDialect.AD_ATT,
             loc=loc,
             ip=ip,
         )
     )
+    if not with_owner:
+        return best
+
+    # Ballot only after comparing the entire pair. Lane order differs
+    # from expert-id order for both strided and vectorized expert loads.
+    # With no valid entries every lane holds zero and lane 31 broadcasts
+    # the zero placeholder, just as it did for best_id == -1.
+    owner = Int32(
+        llvm.inline_asm(
+            T.i32(),
+            [v.ir_value(loc=loc, ip=ip) for v in (val, best)],
+            """{
+                .reg .pred p;
+                .reg .b32 lanes;
+                setp.eq.u64 p, $1, $2;
+                vote.sync.ballot.b32 lanes, p, 0xffffffff;
+                bfind.u32 $0, lanes;
+            }""",
+            "=r,l,l",
+            has_side_effects=True,
+            is_align_stack=False,
+            asm_dialect=llvm.AsmDialect.AD_ATT,
+            loc=loc,
+            ip=ip,
+        )
+    )
+    return best, owner
 
 
 @dsl_user_op
@@ -1288,7 +1302,9 @@ class FusedRouterTopKKernel:
                         best_local = Uint64(0)
                         for ei in cutlass.range_constexpr(self.experts_per_lane):
                             best_local = _max_u64(best_local, packed_reg[ei])
-                        best = _warp_reduce_max_u64(best_local)
+                        best, owner_lane = _warp_reduce_max_u64(
+                            best_local, with_owner=True
+                        )
                         has_best = best != Uint64(0)
                         best_id = (
                             Int32(best & Uint64(0xFFFF)) if has_best else Int32(-1)
@@ -1301,11 +1317,6 @@ class FusedRouterTopKKernel:
                                     hit_logit = logits_reg[ei]
                                     hit_score = scores_reg[ei]
                                     packed_reg[ei] = Uint64(0)
-                        owner_lane = (
-                            (best_id >> Int32(2)) & Int32(31)
-                            if cutlass.const_expr(vec4_e)
-                            else (best_id & Int32(31))
-                        )
                         bcast_logit = Float32(
                             cute.arch.shuffle_sync(hit_logit, owner_lane)
                         )
@@ -1456,7 +1467,7 @@ def _compile_fused_router_topk_cached(
             *_fake_args(32),
             current_cuda_stream(),
             compile_spec=KernelCompileSpec.from_key(
-                "moe.fused_router_topk", 10, (key, "a32")
+                "moe.fused_router_topk", 11, (key, "a32")
             ),
         )
         raw_a16 = b12x_compile(
@@ -1464,7 +1475,7 @@ def _compile_fused_router_topk_cached(
             *_fake_args(16),
             current_cuda_stream(),
             compile_spec=KernelCompileSpec.from_key(
-                "moe.fused_router_topk", 10, (key, "a16")
+                "moe.fused_router_topk", 11, (key, "a16")
             ),
         )
 
