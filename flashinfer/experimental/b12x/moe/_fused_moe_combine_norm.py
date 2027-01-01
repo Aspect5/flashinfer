@@ -16,6 +16,8 @@ import cutlass
 import cutlass.cute as cute
 import torch
 from cutlass import BFloat16, Float32, Float64, Int32, Int64
+from cutlass._mlir.dialects import llvm
+from cutlass.cutlass_dsl import T, dsl_user_op
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 
 from b12x.preparation._tracing import (
@@ -36,6 +38,7 @@ from b12x._lib.compile_plan import (
 from b12x._lib.compiler import KernelCompileSpec, run_compiled
 from b12x._lib.compiler import compile as compile_cute
 from b12x._lib.gating import default_is_supported
+from b12x._lib.intrinsics.memory import ld_global_v4_f32
 from b12x._lib.program_cache import register_program_cache
 from b12x._lib.runtime_control import raise_if_kernel_resolution_frozen
 from b12x._lib.utils.device import cuda_device_context, current_cuda_stream
@@ -62,6 +65,82 @@ def clear_fused_moe_combine_norm_cache() -> None:
         _WARMED.clear()
 
 
+@dsl_user_op
+def _load_bf16x8(addr: Int64, *, loc=None, ip=None):
+    """One aligned 16-byte read, widened exactly without a second rounding."""
+    unpack = "".join(
+        f"mov.b32 {{lo, hi}}, p{i}; cvt.f32.bf16 ${2 * i}, lo; cvt.f32.bf16 ${2 * i + 1}, hi;\n"
+        for i in range(4)
+    )
+    res = llvm.inline_asm(
+        llvm.StructType.get_literal([T.f32()] * 8),
+        [addr.ir_value(loc=loc, ip=ip)],
+        "{ .reg .b32 p0, p1, p2, p3; .reg .b16 lo, hi;\n"
+        "ld.global.v4.b32 {p0, p1, p2, p3}, [$8];\n" + unpack + "}",
+        "=f,=f,=f,=f,=f,=f,=f,=f,l",
+        has_side_effects=True,
+        is_align_stack=False,
+        asm_dialect=llvm.AsmDialect.AD_ATT,
+        loc=loc,
+        ip=ip,
+    )
+    return tuple(
+        Float32(llvm.extractvalue(T.f32(), res, [i], loc=loc, ip=ip)) for i in range(8)
+    )
+
+
+@dsl_user_op
+def _store_bf16x8(addr: Int64, values, *, loc=None, ip=None):
+    """Round once in the input precision, then issue one 128-bit store."""
+    if isinstance(values[0], Float64):
+        # Going through FP32 would introduce double rounding near BF16 ties.
+        pack = ".reg .b16 lo, hi;\n" + "".join(
+            f"cvt.rn.bf16.f64 lo, ${2 * i + 1}; cvt.rn.bf16.f64 hi, ${2 * i + 2}; "
+            f"mov.b32 p{i}, {{lo, hi}};\n"
+            for i in range(4)
+        )
+        args = "l,d,d,d,d,d,d,d,d"
+    else:
+        pack = "".join(
+            f"cvt.rn.bf16x2.f32 p{i}, ${2 * i + 2}, ${2 * i + 1};\n" for i in range(4)
+        )
+        args = "l,f,f,f,f,f,f,f,f"
+    llvm.inline_asm(
+        None,
+        [v.ir_value(loc=loc, ip=ip) for v in (addr,) + values],
+        "{ .reg .b32 p0, p1, p2, p3;\n"
+        + pack
+        + "st.global.v4.b32 [$0], {p0, p1, p2, p3}; }",
+        args,
+        has_side_effects=True,
+        is_align_stack=False,
+        asm_dialect=llvm.AsmDialect.AD_ATT,
+        loc=loc,
+        ip=ip,
+    )
+
+
+@cute.jit
+def _load_columns(ptr: cute.Pointer, index: Int64, width: cutlass.Constexpr[int]):
+    if cutlass.const_expr(width == 1):
+        return (Float32(ptr[index]),)
+    if cutlass.const_expr(ptr.value_type == Float32):
+        # FP32 gains occupy two vectors for eight columns.
+        addr = Int64(ptr.toint()) + index * Int64(4)
+        return ld_global_v4_f32(addr) + ld_global_v4_f32(addr + Int64(16))
+    return _load_bf16x8(Int64(ptr.toint()) + index * Int64(2))
+
+
+@cute.jit
+def _store_columns(
+    ptr: cute.Pointer, index: Int64, values, width: cutlass.Constexpr[int]
+):
+    if cutlass.const_expr(width == 1):
+        ptr[index] = values[0].to(BFloat16)
+    else:
+        _store_bf16x8(Int64(ptr.toint()) + index * Int64(2), values)
+
+
 class _FusedMoeExit:
     def __init__(
         self,
@@ -83,7 +162,9 @@ class _FusedMoeExit:
         self.fast_math = fast_math
         self.num_warps = num_warps
         self.threads = num_warps * 32
-        self.items = (hidden_size + self.threads - 1) // self.threads
+        # Limit live normalized values to 64 per thread. Only the widest
+        # four-warp launches need a shared row to avoid local memory spills.
+        self.large_row = hidden_size > 64 * self.threads
 
     @cute.jit
     def __call__(
@@ -131,6 +212,112 @@ class _FusedMoeExit:
             total = total + partials[part]
         return total
 
+    @cute.jit
+    def _combine(
+        self,
+        expert_outputs: cute.Pointer,
+        source_rows,
+        route_weights,
+        shared_expert: cute.Pointer,
+        residual: cute.Pointer,
+        norm_weight: cute.Pointer,
+        output: cute.Pointer,
+        output_base: Int64,
+        rows: Int32,
+        eps: Float64,
+        partials,
+        row_buffer,
+        width: cutlass.Constexpr[int],
+    ):
+        thread, _, _ = cute.arch.thread_idx()
+        stride = self.threads * width
+        groups = (self.hidden_size + stride - 1) // stride
+        # At normal sizes all groups are unrolled. Stream one vector per
+        # iteration for large rows, reusing the same registers for each.
+        batches = groups if self.large_row else 1
+        unrolled = 1 if self.large_row else groups
+        size = unrolled * width if self.norm_dtype is not None else width
+        values = cute.make_rmem_tensor((size,), Float32)
+        dtype = Float64 if self.norm_dtype == "fp64" else Float32
+        square_sum = dtype(0.0)
+        for batch in cutlass.range(batches, unroll=1):
+            for group in cutlass.range_constexpr(unrolled):
+                column = Int32(thread) * Int32(width) + (batch + Int32(group)) * Int32(
+                    stride
+                )
+                base = group * width if self.norm_dtype is not None else 0
+                for j in cutlass.range_constexpr(width):
+                    values[base + j] = Float32(0.0)
+                if column < Int32(self.hidden_size):
+                    col64 = Int64(column)
+                    for route in cutlass.range_constexpr(self.top_k):
+                        index = source_rows[route]
+                        if index >= Int32(0) and index < rows * Int32(self.top_k):
+                            source = Int64(index) * Int64(self.hidden_size) + col64
+                            data = _load_columns(expert_outputs, source, width)
+                            for j in cutlass.range_constexpr(width):
+                                values[base + j] += data[j] * route_weights[route]
+                    if cutlass.const_expr(self.has_shared_expert):
+                        shared = _load_columns(
+                            shared_expert, output_base + col64, width
+                        )
+                        for j in cutlass.range_constexpr(width):
+                            values[base + j] += shared[j]
+                    if cutlass.const_expr(self.has_residual):
+                        extra = _load_columns(residual, output_base + col64, width)
+                        for j in cutlass.range_constexpr(width):
+                            values[base + j] += extra[j]
+                    if cutlass.const_expr(self.norm_dtype is None):
+                        result = ()
+                        for j in cutlass.range_constexpr(width):
+                            result = result + (values[j],)
+                        _store_columns(output, output_base + col64, result, width)
+                    elif cutlass.const_expr(self.large_row):
+                        for j in cutlass.range_constexpr(width):
+                            # Adjacent lanes get adjacent words in shared memory.
+                            i = batch * Int32(width) + Int32(j)
+                            row_buffer[i * Int32(self.threads) + Int32(thread)] = (
+                                values[j]
+                            )
+                            value = dtype(values[j])
+                            square_sum += value * value
+
+        if cutlass.const_expr(self.norm_dtype is not None):
+            if cutlass.const_expr(not self.large_row):
+                for i in cutlass.range_constexpr(size):
+                    value = dtype(values[i])
+                    square_sum += value * value
+            total = self._block_sum(square_sum, partials)
+            if cutlass.const_expr(self.norm_dtype == "fp64"):
+                inverse = Float64(1.0) / cute.math.sqrt(
+                    total / Float64(self.hidden_size) + eps, fastmath=False
+                )
+            else:
+                inverse = cute.math.rsqrt(
+                    total / Float32(self.hidden_size) + Float32(eps),
+                    fastmath=self.fast_math,
+                )
+            for batch in cutlass.range(batches, unroll=1):
+                for group in cutlass.range_constexpr(unrolled):
+                    column = Int32(thread) * Int32(width) + (
+                        batch + Int32(group)
+                    ) * Int32(stride)
+                    if column < Int32(self.hidden_size):
+                        gain = _load_columns(norm_weight, Int64(column), width)
+                        result = ()
+                        for j in cutlass.range_constexpr(width):
+                            if cutlass.const_expr(self.large_row):
+                                i = batch * Int32(width) + Int32(j)
+                                val = row_buffer[
+                                    i * Int32(self.threads) + Int32(thread)
+                                ]
+                            else:
+                                val = values[group * width + j]
+                            result = result + (dtype(val) * inverse * dtype(gain[j]),)
+                        _store_columns(
+                            output, output_base + Int64(column), result, width
+                        )
+
     @cute.kernel
     def kernel(
         self,
@@ -145,8 +332,6 @@ class _FusedMoeExit:
         eps: Float64,
     ) -> None:
         token, _, _ = cute.arch.block_idx()
-        thread, _, _ = cute.arch.thread_idx()
-        tid = Int32(thread)
         token_offset = Int64(token) * Int64(self.top_k)
         output_base = Int64(token) * Int64(self.hidden_size)
 
@@ -159,75 +344,55 @@ class _FusedMoeExit:
             source_rows[route] = unpermute_indices[token_offset + Int64(route)]
             route_weights[route] = expert_weights[token_offset + Int64(route)]
 
-        values = None
-        if cutlass.const_expr(self.norm_dtype is not None):
-            values = cute.make_rmem_tensor((self.items,), Float32)
-        for item in cutlass.range_constexpr(self.items):
-            column = tid + Int32(item * self.threads)
-            value = Float32(0.0)
-            if column < Int32(self.hidden_size):
-                col64 = column.to(Int64)
-                for route in cutlass.range_constexpr(self.top_k):
-                    index = source_rows[route]
-                    if index >= Int32(0) and index < rows * Int32(self.top_k):
-                        source = index.to(Int64) * Int64(self.hidden_size)
-                        value += (
-                            Float32(expert_outputs[source + col64])
-                            * route_weights[route]
-                        )
-                if cutlass.const_expr(self.has_shared_expert):
-                    value += Float32(shared_expert[output_base + col64])
-                if cutlass.const_expr(self.has_residual):
-                    value += Float32(residual[output_base + col64])
-            if cutlass.const_expr(self.norm_dtype is not None):
-                values[item] = value
-            else:
-                if column < Int32(self.hidden_size):
-                    output[output_base + column.to(Int64)] = BFloat16(value)
-
+        partials = None
+        row_buffer = None
         if cutlass.const_expr(self.norm_dtype is not None):
             allocator = cutlass.utils.SmemAllocator()
-            if cutlass.const_expr(self.norm_dtype == "fp64"):
-                square_sum = Float64(0.0)
-                for item in cutlass.range_constexpr(self.items):
-                    value64 = Float64(values[item])
-                    square_sum += value64 * value64
-                partials = allocator.allocate_tensor(
-                    element_type=Float64,
-                    layout=cute.make_layout((self.num_warps,)),
-                    byte_alignment=16,
-                )
-                total = self._block_sum(square_sum, partials)
-                inverse = Float64(1.0) / cute.math.sqrt(
-                    total / Float64(self.hidden_size) + eps,
-                    fastmath=False,
-                )
-                for item in cutlass.range_constexpr(self.items):
-                    column = tid + Int32(item * self.threads)
-                    if column < Int32(self.hidden_size):
-                        gain = Float64(norm_weight[column.to(Int64)])
-                        normalized = Float64(values[item]) * inverse * gain
-                        output[output_base + column.to(Int64)] = normalized.to(BFloat16)
-            else:
-                square_sum = Float32(0.0)
-                for item in cutlass.range_constexpr(self.items):
-                    square_sum += values[item] * values[item]
-                partials = allocator.allocate_tensor(
+            partials = allocator.allocate_tensor(
+                element_type=Float64 if self.norm_dtype == "fp64" else Float32,
+                layout=cute.make_layout((self.num_warps,)),
+                byte_alignment=16,
+            )
+            if cutlass.const_expr(self.large_row):
+                stride = self.threads * 8
+                words = ((self.hidden_size + stride - 1) // stride) * stride
+                row_buffer = allocator.allocate_tensor(
                     element_type=Float32,
-                    layout=cute.make_layout((self.num_warps,)),
+                    layout=cute.make_layout((words,)),
                     byte_alignment=16,
                 )
-                total = self._block_sum(square_sum, partials)
-                inverse = cute.math.rsqrt(
-                    total / Float32(self.hidden_size) + Float32(eps),
-                    fastmath=self.fast_math,
-                )
-                for item in cutlass.range_constexpr(self.items):
-                    column = tid + Int32(item * self.threads)
-                    if column < Int32(self.hidden_size):
-                        gain = Float32(norm_weight[column.to(Int64)])
-                        normalized = values[item] * inverse * gain
-                        output[output_base + column.to(Int64)] = BFloat16(normalized)
+
+        args = (
+            expert_outputs,
+            source_rows,
+            route_weights,
+            shared_expert,
+            residual,
+            norm_weight,
+            output,
+            output_base,
+            rows,
+            eps,
+            partials,
+            row_buffer,
+        )
+        # Contiguous views may have nonzero storage offsets. Test the actual
+        # addresses once per launch so prepared calls can safely change views.
+        # A multiple of eight BF16 elements keeps every row aligned.
+        if cutlass.const_expr(self.hidden_size % 8 == 0):
+            bases = Int64(expert_outputs.toint()) | Int64(output.toint())
+            if cutlass.const_expr(self.has_shared_expert):
+                bases = bases | Int64(shared_expert.toint())
+            if cutlass.const_expr(self.has_residual):
+                bases = bases | Int64(residual.toint())
+            if cutlass.const_expr(self.norm_dtype is not None):
+                bases = bases | Int64(norm_weight.toint())
+            if (bases & Int64(15)) == Int64(0):
+                self._combine(*args, 8)
+            else:
+                self._combine(*args, 1)
+        else:
+            self._combine(*args, 1)
 
         if cutlass.const_expr(self.use_pdl):
             cute.arch.sync_threads()
@@ -550,7 +715,7 @@ class FusedMoeCombineResidualNormKernel:
                     Float64(1.0e-6),
                     compile_stream,
                     compile_spec=KernelCompileSpec.from_key(
-                        "moe.fused_combine_residual_norm", 2, key
+                        "moe.fused_combine_residual_norm", 3, key
                     ),
                 )
         else:
@@ -572,7 +737,7 @@ class FusedMoeCombineResidualNormKernel:
                 Float64(1.0e-6),
                 cuda.CUstream(0),
                 compile_spec=KernelCompileSpec.from_key(
-                    "moe.fused_combine_residual_norm", 2, key
+                    "moe.fused_combine_residual_norm", 3, key
                 ),
             )
         with _LOCK:
