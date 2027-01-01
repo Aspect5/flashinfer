@@ -324,6 +324,9 @@ def _bvt33_parameter_space(query: Bvt33Query, device) -> ParameterSpace:
         arms = tuple(a for a in arms if a != "ws_f32")
     if not query.gated:
         arms = tuple(a for a in arms if a != "m16_8w")
+    if query.tile_layout != "n16k128":
+        # The N=8 W1 kernel only decodes n16k128 codes.
+        arms = tuple(a for a in arms if a != "dec_n8")
 
     has_m16 = any(a in ("m16_8w", "m16_4w") for a in arms)
     schedules = tuple(BVT33_M16_W2_SCHEDULES) if has_m16 else ("6c80r",)
@@ -399,6 +402,11 @@ def _validate_bvt33_config(query, config, device) -> None:
                 f"BVT33 arm {config.arm!r} requires tokens <= 128 and routed <= "
                 f"{_BVT33_DEC_MAX_ROUTES}; got tokens={tokens}, routed={routed}"
             )
+    if config.arm == "dec_n8" and query.tile_layout != "n16k128":
+        raise ValueError(
+            "BVT33 arm dec_n8 only decodes tile_layout='n16k128'; "
+            f"got {query.tile_layout!r}"
+        )
     if query.deterministic_prefill and config.arm == "ws_f32":
         raise ValueError(
             "BVT33 arm ws_f32 uses non-deterministic FP32 atomic scatter and is "

@@ -3267,6 +3267,7 @@ class Bvt33DecW1N16FusedSiluKernel:
         use_pdl: bool = True,
         max_rregcount: int = 64,
         rate_s_bits_packed: int = N32K64_DEFAULT_SBITS_PACKED,
+        reuse_x: bool = False,
     ):
         self.experts = int(experts)
         self.topk = int(topk)
@@ -3281,6 +3282,11 @@ class Bvt33DecW1N16FusedSiluKernel:
         self.tile_layout = str(tile_layout)
         self.rate_s_bits_packed = int(rate_s_bits_packed)
         self.pre_expand_x = bool(pre_expand_x)
+        self.reuse_x = bool(reuse_x)
+        if self.reuse_x and (
+            self.tile_layout != "hyb_n32k64" or self.pre_expand_x or self.hidden < 512
+        ):
+            raise ValueError("Partial sums need 512 bytes of packed hyb_n32k64 input")
         self.use_noalloc = bool(use_noalloc)
         self.use_pdl = bool(use_pdl)
         self.max_rregcount = int(max_rregcount)
@@ -3354,13 +3360,19 @@ class Bvt33DecW1N16FusedSiluKernel:
             sf_u32_pad = _align4_u32((self.hidden // 32 + 3) // 4)
             smem = cute.arch.alloc_smem(
                 Uint32,
-                dec_w1_n16_smem_u32(self.hidden, self.lut_entries, False),
+                dec_w1_n16_smem_u32(self.hidden, self.lut_entries, False)
+                - (128 if self.reuse_x else 0),
                 alignment=16,
             )
             s_x = shared_ptr_to_u32(smem)
             s_sf_u8 = s_x + Uint32(x_u32 * 4)
-            s_part = s_sf_u8 + Uint32(sf_u32_pad * 4)
-            s_pair = s_part + Uint32(128 * 4)
+            after_sf = s_sf_u8 + Uint32(sf_u32_pad * 4)
+            if cutlass.const_expr(self.reuse_x):
+                s_part = s_x
+                s_pair = after_sf
+            else:
+                s_part = after_sf
+                s_pair = s_part + Uint32(128 * 4)
 
         bidx, bidy, _ = cute.arch.block_idx()
         tidx, _, _ = cute.arch.thread_idx()
@@ -3609,6 +3621,11 @@ class Bvt33DecW1N16FusedSiluKernel:
                     a2 = a2 + b3_shfl_xor_f32(a2, 2)
                     a3 = a3 + b3_shfl_xor_f32(a3, 1)
                     a3 = a3 + b3_shfl_xor_f32(a3, 2)
+                    if cutlass.const_expr(self.reuse_x):
+                        # All warps must finish reading X before partials reuse its prefix.
+                        x_addr = s_x + Uint32(tid << Int32(2))
+                        x_word = b3_ld_shared_u32(x_addr)
+                        cute.arch.sync_threads()
                     if t_in_4 == Int32(0):
                         b3_st_shared_f32(
                             s_part + Uint32(((warp * Int32(32) + r_in_8) << Int32(2))),
@@ -3682,6 +3699,11 @@ class Bvt33DecW1N16FusedSiluKernel:
                             )
                     cute.arch.sync_threads()
                     rep = rep + Int32(1)
+                    if cutlass.const_expr(self.reuse_x):
+                        # Only forced multi-tile launches need the 512 bytes back.
+                        if rep < n_rep:
+                            b3_st_shared_u32(x_addr, x_word)
+                            cute.arch.sync_threads()
             n_k128 = Int32(self.hidden // 128)
             sb_stride = Int64(n_k128) * _p8k_sb_bytes_dyn(rate)
             rep = Int32(0)
@@ -7725,12 +7747,18 @@ class Bvt33M16W1Fused4WarpKernel:
         scale_flat_i64 = Int64(scale_flat_ptr.toint())
         cute.arch.sync_threads()
 
+        # The first grid of tasks belongs to the CTAs in block index order.
+        block_x, _, _ = cute.arch.block_idx()
+        grid_x, _, _ = cute.arch.grid_dim()
+        first_pass = Int32(1)
         keep_going = Int32(1)
         while keep_going != Int32(0):
             if tid == Int32(0):
-                tk_id = b3_atomic_add_global_i32(
-                    Int64(d_meta_ptr.toint()) + Int64(4), Int32(1)
-                )
+                tk_id = block_x
+                if first_pass == Int32(0):
+                    tk_id = grid_x + b3_atomic_add_global_i32(
+                        Int64(d_meta_ptr.toint()) + Int64(4), Int32(1)
+                    )
                 b3_st_shared_i32(s_task, tk_id)
                 if tk_id < total_tasks:
                     ti_0 = tk_id // n_n128
@@ -7753,10 +7781,12 @@ class Bvt33M16W1Fused4WarpKernel:
                         ),
                     )
             cute.arch.sync_threads()
+            first_pass = Int32(0)
             task = b3_ld_shared_i32(s_task)
             if task >= total_tasks:
                 keep_going = Int32(0)
             else:
+                keep_going = Int32(total_tasks > grid_x)
                 t_idx = task // n_n128
                 n128_i = task - t_idx * n_n128
                 eid = b3_ld_shared_i32(s_task + Uint32(4))

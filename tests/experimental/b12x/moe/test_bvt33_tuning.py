@@ -120,6 +120,38 @@ def test_bvt33_tuning_contract_schema_and_defaults() -> None:
     assert len(c16_aud) == 2 * len(c16_def)
 
 
+@pytest.mark.parametrize(
+    ("tile_layout", "sign_xor_mode", "allowed"),
+    [
+        ("n16k128", "pair_msb", True),
+        ("hyb_4x32", "hash_msb_d2", False),
+        ("hyb_n32k64", "hash_msb_d2", False),
+    ],
+)
+def test_bvt33_dec_n8_is_only_offered_for_n16k128(
+    tile_layout: str, sign_xor_mode: str, allowed: bool
+) -> None:
+    for dev in (_SM121_48, _SM120_188):
+        for effort in (AutotuneEffort.DEFAULT.value, AutotuneEffort.AUDIT.value):
+            for tokens in (1, 2, 4, 16):
+                q = _query(
+                    tokens,
+                    effort=effort,
+                    tile_layout=tile_layout,
+                    sign_xor_mode=sign_xor_mode,
+                )
+                arms = {cfg.arm for _, cfg in BVT33_TUNING.choices(q, dev)}
+                assert "dec_n16" in arms
+                assert ("dec_n8" in arms) is allowed
+                assert BVT33_TUNING.default_config(q, dev).arm in arms
+                config = Bvt33LaunchConfig(arm="dec_n8")
+                if allowed:
+                    BVT33_TUNING.validate_config(q, config, dev)
+                else:
+                    with pytest.raises(ValueError, match="dec_n8"):
+                        BVT33_TUNING.validate_config(q, config, dev)
+
+
 def test_bvt33_tuning_validation_rejects_illegal_configs() -> None:
     with pytest.raises(ValueError, match="routed"):
         BVT33_TUNING.validate_config(

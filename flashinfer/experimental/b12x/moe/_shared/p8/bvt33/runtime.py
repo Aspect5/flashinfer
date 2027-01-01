@@ -20,7 +20,7 @@ import cutlass.cute as cute
 from cutlass.cute.runtime import make_ptr
 from cutlass.cutlass_dsl import Int32
 
-from b12x._lib.compile_plan import attach_programs
+from b12x._lib.compile_plan import attach_programs, compile_only_launches_enabled
 from b12x._lib.compiler import KernelCompileSpec, compile as b12x_compile
 from b12x._lib.program_cache import program_cache
 from b12x._lib.scratch import scratch_buffer_spec
@@ -32,6 +32,7 @@ from b12x._lib.utils.device import (
     get_visible_sm_count,
     validate_reserve_sms,
 )
+from b12x._lib.utils.dsmem import _occupancy_query_prohibited, _resolve_cu_function
 from b12x.moe._shared.p8.bvt32.kernels_decode import (
     Bvt32PrepAMxfp8Kernel,
     Bvt32ReduceTopkKernel,
@@ -261,6 +262,48 @@ class Bvt33CompiledPrograms:
     reduce_topk_accum: object
     dec_w1_n16_splitk: Any = None
     dec_w1_splitk_reduce: Any = None
+    dec_w1_n16_reuse: Any = None
+
+    def __post_init__(self):
+        # Active CTAs per SM of both W1 programs, by device.
+        object.__setattr__(self, "_w1_residency", {})
+
+    def select_w1_n16(self, blocks: int, sms: int, device: torch.device):
+        """Pay for the extra barrier only when it removes a wave."""
+        stock, reuse = self.dec_w1_n16, self.dec_w1_n16_reuse
+        if reuse is None or sms <= 0 or device.type != "cuda":
+            return stock
+        resident = self._w1_residency.get(device)
+        if resident is None:
+            if (
+                _occupancy_query_prohibited()
+                or compile_only_launches_enabled()
+                or torch.cuda.is_current_stream_capturing()
+            ):
+                return stock
+            counts = []
+            for program in (stock, reuse):
+                try:
+                    func = _resolve_cu_function(program)
+                except RuntimeError:
+                    return stock
+                if func is None:
+                    return stock
+                # Both use 128 threads and only static shared memory.
+                status, count = cuda.cuOccupancyMaxActiveBlocksPerMultiprocessor(
+                    func, 128, 0
+                )
+                if status != cuda.CUresult.CUDA_SUCCESS or count <= 0:
+                    return stock
+                counts.append(int(count))
+            resident = self._w1_residency[device] = (counts[0], counts[1])
+        stock_ctas, reuse_ctas = resident
+        # Recompute waves for the current stream's effective SM count.
+        stock_waves = math.ceil(blocks / (sms * stock_ctas))
+        reuse_waves = math.ceil(blocks / (sms * reuse_ctas))
+        if stock_waves == reuse_waves + 1:
+            return reuse
+        return stock
 
 
 @program_cache
@@ -408,9 +451,9 @@ def _compile_bvt33_bundle(
                 use_pdl,
             ),
         )
-        dec_w1_n16 = _c(
-            "dec_w1_n16",
-            Bvt33DecW1N16FusedSiluKernel(
+
+        def _w1_n16(**kwargs):
+            return Bvt33DecW1N16FusedSiluKernel(
                 experts=experts,
                 topk=topk,
                 hidden=hidden,
@@ -426,21 +469,36 @@ def _compile_bvt33_bundle(
                 use_noalloc=use_noalloc,
                 use_pdl=use_pdl,
                 rate_s_bits_packed=rate_s_bits_packed,
-            ),
-            9,
-            2,
-            (
-                experts,
-                topk,
-                hidden,
-                intermediate,
-                *act_key,
-                *codec_key,
-                dec_w1_pre_expand_x,
-                use_noalloc,
-                use_pdl,
-            ),
+                **kwargs,
+            )
+
+        w1_n16_key = (
+            experts,
+            topk,
+            hidden,
+            intermediate,
+            *act_key,
+            *codec_key,
+            dec_w1_pre_expand_x,
+            use_noalloc,
+            use_pdl,
         )
+        dec_w1_n16 = _c("dec_w1_n16", _w1_n16(), 9, 2, w1_n16_key)
+        dec_w1_n16_reuse = None
+        if (
+            tile_layout == "hyb_n32k64"
+            and sign_xor_mode == "hash_msb_d2"
+            and not dec_w1_pre_expand_x
+            and (hidden, intermediate, lut_entries) == (5120, 1152, 4096)
+        ):
+            dec_w1_n16_reuse = _c(
+                "dec_w1_n16_reuse",
+                _w1_n16(reuse_x=True, max_rregcount=72),
+                9,
+                2,
+                w1_n16_key,
+                ptxas_extra="--override-directive-values",
+            )
         dec_w1_n16_splitk = None
         dec_w1_splitk_reduce = None
         if str(tile_layout) in ("hyb_4x32", "hyb_n32k64"):
@@ -517,6 +575,8 @@ def _compile_bvt33_bundle(
                 use_noalloc,
                 use_pdl,
             ),
+            # The .reqntid block size makes ptxas ignore --maxrregcount (65 registers, 7 CTAs/SM).
+            ptxas_extra="--override-directive-values",
         )
         dec_w2_32 = _c(
             "dec_w2_32",
@@ -546,6 +606,8 @@ def _compile_bvt33_bundle(
                 use_noalloc,
                 use_pdl,
             ),
+            # The .reqntid block size makes ptxas ignore --maxrregcount (65 registers, 7 CTAs/SM).
+            ptxas_extra="--override-directive-values",
         )
         m16_w1_8w = _c(
             "m16_w1_8w",
@@ -840,6 +902,7 @@ def _compile_bvt33_bundle(
         route_grp_128=route_grp_128,
         dec_w1_n8=dec_w1_n8,
         dec_w1_n16=dec_w1_n16,
+        dec_w1_n16_reuse=dec_w1_n16_reuse,
         dec_w1_n16_splitk=dec_w1_n16_splitk,
         dec_w1_splitk_reduce=dec_w1_splitk_reduce,
         dec_w2_64=dec_w2_64,
@@ -855,6 +918,8 @@ def _compile_bvt33_bundle(
         reduce_topk=reduce_topk,
         reduce_topk_accum=reduce_topk_accum,
     )
+    if dec_w1_n16_reuse is not None:
+        progs.append(dec_w1_n16_reuse)
     if dec_w1_n16_splitk is not None:
         progs.extend([dec_w1_n16_splitk, dec_w1_splitk_reduce])
     return attach_programs(bundle, *progs)
@@ -1756,6 +1821,11 @@ class Bvt33Pair8kNativeTPMoE:
                     )
                 )
                 if use_dec_n8:
+                    if self.tile_layout != "n16k128":
+                        raise ValueError(
+                            "Bvt33 dec_n8 only decodes tile_layout='n16k128'; "
+                            f"got {self.tile_layout!r}"
+                        )
                     progs.dec_w1_n8(
                         p_w1c,
                         p_w1o,
@@ -1828,7 +1898,9 @@ class Bvt33Pair8kNativeTPMoE:
                             stream,
                         )
                     else:
-                        progs.dec_w1_n16(
+                        gx = ((self.intermediate + 31) // 32) // rep_w1
+                        w1 = progs.select_w1_n16(gx * R, eff_sms, self.device)
+                        w1(
                             p_w1c,
                             p_w1o,
                             p_w1r,
