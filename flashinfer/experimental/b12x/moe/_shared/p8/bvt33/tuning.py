@@ -441,7 +441,7 @@ def _bvt33_runtime_auto_arm_for_chunk(
             (not query.gated) or (M < min_8w_m) or (M >= int(query.m16_w1_4w_min_m))
         )
         return "m16_4w" if use_4w else "m16_8w"
-    return "ws_fp16" if route_out_fp16 else "ws_f32"
+    return "ws_fp16" if (route_out_fp16 or query.deterministic_prefill) else "ws_f32"
 
 
 def _bvt33_runtime_auto_arms_for_compact(

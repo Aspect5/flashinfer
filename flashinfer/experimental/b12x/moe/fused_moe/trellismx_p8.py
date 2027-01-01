@@ -1548,16 +1548,18 @@ def _verify_contents(
     return tensors, digests + assignment_digest_entry
 
 
+def _effective_activation_limit(activation) -> float | None:
+    if activation.nonlinearity == "clamped_relu2":
+        return activation.relu2_clamp_scale
+    return activation.swiglu_limit
+
+
 def _check_activation(
     experts: PreparedExperts, *, allow_general_bvt: bool = False
 ) -> None:
     activation = experts.plan.activation
     if allow_general_bvt:
-        lim = (
-            activation.relu2_clamp_scale
-            if activation.nonlinearity == "clamped_relu2"
-            else activation.swiglu_limit
-        )
+        lim = _effective_activation_limit(activation)
         valid_limit = (
             lim is not None and math.isfinite(float(lim)) and float(lim) >= 0.0
         )
@@ -1568,8 +1570,8 @@ def _check_activation(
             and activation.swiglu_alpha in (None, 1.0)
             and activation.swiglu_beta in (None, 0.0)
             and activation.io_dtype == torch.bfloat16,
-            "a bvt_pair_e4m3_v1 P8 runtime serves BF16 silu/gated_relu2 plans with finite "
-            f"swiglu_limit >= 0.0; the bundle declares {activation}",
+            "a bvt_pair_e4m3_v1 P8 runtime serves BF16 silu/gated_relu2/clamped_relu2 plans "
+            f"with finite clamp limit >= 0.0; the bundle declares {activation}",
         )
         return
     _require(
@@ -1654,6 +1656,7 @@ def attach_trellismx_p8_runtime(
     runtime_alphabet = str(getattr(runtime, "alphabet", "e4m3"))
     rt_swiglu_limit = float(_attribute(runtime, "swiglu_limit"))
     rt_activation = str(getattr(runtime, "activation", "silu"))
+    bundle_limit = _effective_activation_limit(experts.plan.activation)
     if is_general_bvt:
         _require(
             rt_activation in ("silu", "gated_relu2", "clamped_relu2")
@@ -1662,18 +1665,20 @@ def attach_trellismx_p8_runtime(
             f"bundle's {experts.plan.activation.nonlinearity!r}",
         )
         _require(
-            math.isfinite(rt_swiglu_limit)
+            bundle_limit is not None
+            and math.isfinite(rt_swiglu_limit)
             and rt_swiglu_limit >= 0.0
-            and rt_swiglu_limit == float(experts.plan.activation.swiglu_limit),
-            f"the P8 runtime's swiglu_limit={rt_swiglu_limit} does not match the "
-            f"bundle's {experts.plan.activation.swiglu_limit}",
+            and rt_swiglu_limit == float(bundle_limit),
+            f"the P8 runtime's clamp limit={rt_swiglu_limit} does not match the "
+            f"bundle's {bundle_limit}",
         )
     else:
         _require(
-            rt_swiglu_limit in (0.0, _SWIGLU_LIMIT)
-            and rt_swiglu_limit == float(experts.plan.activation.swiglu_limit),
+            bundle_limit is not None
+            and rt_swiglu_limit in (0.0, _SWIGLU_LIMIT)
+            and rt_swiglu_limit == float(bundle_limit),
             "the P8 runtime must match the bundle's SwiGLU clamp (10.0 silu-cap10 or 0.0 unclamped); "
-            f"got runtime={_attribute(runtime, 'swiglu_limit')}, bundle={experts.plan.activation.swiglu_limit}",
+            f"got runtime={_attribute(runtime, 'swiglu_limit')}, bundle={bundle_limit}",
         )
     contract = TrellisMxP8Contract(
         device=device,
@@ -2115,7 +2120,7 @@ def prepare_trellismx_bvt32_experts(
         )
     if (
         outer_plan.activation.nonlinearity != rt_activation
-        or outer_plan.activation.swiglu_limit != rt_swiglu_lim
+        or _effective_activation_limit(outer_plan.activation) != rt_swiglu_lim
         or outer_plan._impl is not impl_plan
     ):
         if rt_activation == "clamped_relu2":
@@ -3009,6 +3014,7 @@ class _TrellisMxP8State:
             if kwargs.get("skip_zero_scatter") is None
             else bool(kwargs["skip_zero_scatter"])
         )
+        is_clamped_relu2 = contract.activation == "clamped_relu2"
         binding = TPMoEFP4Binding(
             a=a,
             experts=impl,
@@ -3027,7 +3033,10 @@ class _TrellisMxP8State:
             input_scales_static=bool(kwargs.get("input_scales_static", False)),
             fast_math=kwargs.get("fast_math"),
             quant_mode="w4a8_mx",
-            swiglu_limit=float(contract.swiglu_limit),
+            swiglu_limit=None if is_clamped_relu2 else float(contract.swiglu_limit),
+            relu2_clamp_scale=(
+                float(contract.swiglu_limit) if is_clamped_relu2 else None
+            ),
             layer_idx=kwargs.get("layer_idx"),
             routed_rows_capacity=self.max_tokens * contract.top_k,
             scales_expanded=bool(kwargs.get("scales_expanded", False)),
@@ -3156,11 +3165,7 @@ def plan_p8_execution(
             "the P8 runtime's arithmetic is fixed; fast_math=False cannot be honored"
         )
     activation = experts.plan.activation
-    act_lim = (
-        activation.relu2_clamp_scale
-        if activation.nonlinearity == "clamped_relu2"
-        else activation.swiglu_limit
-    )
+    act_lim = _effective_activation_limit(activation)
     if (
         activation.nonlinearity != contract.activation
         or act_lim != contract.swiglu_limit
@@ -3213,10 +3218,24 @@ def plan_p8_execution(
                     )
                 ),
                 route_out_fp16=bool(getattr(spec, "route_out_fp16", False)),
-                deterministic_prefill=bool(
-                    getattr(spec, "deterministic_prefill", False)
+                deterministic_prefill=(
+                    bool(getattr(spec, "deterministic_prefill", False))
+                    or bool(
+                        routing is not None and routing.deterministic_output is True
+                    )
                 ),
             )
+            if (
+                query.deterministic_prefill
+                and not bool(getattr(spec, "deterministic_prefill", False))
+                and override is not None
+                and override.arm == "auto"
+                and int(tokens) > int(getattr(spec, "regime1_max_m", 1024))
+            ):
+                raise ValueError(
+                    "BVT33 routing.deterministic_output=True at prefill token counts "
+                    "requires deterministic_prefill=True or explicit arm=ws_fp16"
+                )
             plan_contract = BVT33_TUNING
         else:
             query = TrellisMxP8Query(

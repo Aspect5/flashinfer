@@ -478,37 +478,39 @@ def _compile_bvt33_bundle(
             1,
             (experts, topk, hidden, use_pdl),
         )
-        dec_w1_n8 = _c(
-            "dec_w1_n8",
-            Bvt33DecW1N8FusedSiluKernel(
-                experts=experts,
-                topk=topk,
-                hidden=hidden,
-                inter=intermediate,
-                gated=gated,
-                activation=activation,
-                clamp_scale=clamp_scale,
-                lut_entries=lut_entries,
-                per_rate_lut=per_rate_lut,
-                sign_xor_mode=sign_xor_mode,
-                tile_layout=tile_layout,
-                use_noalloc=use_noalloc,
-                use_pdl=use_pdl,
-                rate_s_bits_packed=rate_s_bits_packed,
-            ),
-            9,
-            1,
-            (
-                experts,
-                topk,
-                hidden,
-                intermediate,
-                *act_key,
-                *codec_key,
-                use_noalloc,
-                use_pdl,
-            ),
-        )
+        dec_w1_n8 = None
+        if str(tile_layout) == "n16k128":
+            dec_w1_n8 = _c(
+                "dec_w1_n8",
+                Bvt33DecW1N8FusedSiluKernel(
+                    experts=experts,
+                    topk=topk,
+                    hidden=hidden,
+                    inter=intermediate,
+                    gated=gated,
+                    activation=activation,
+                    clamp_scale=clamp_scale,
+                    lut_entries=lut_entries,
+                    per_rate_lut=per_rate_lut,
+                    sign_xor_mode=sign_xor_mode,
+                    tile_layout=tile_layout,
+                    use_noalloc=use_noalloc,
+                    use_pdl=use_pdl,
+                    rate_s_bits_packed=rate_s_bits_packed,
+                ),
+                9,
+                1,
+                (
+                    experts,
+                    topk,
+                    hidden,
+                    intermediate,
+                    *act_key,
+                    *codec_key,
+                    use_noalloc,
+                    use_pdl,
+                ),
+            )
 
         def _w1_n16(**kwargs):
             return Bvt33DecW1N16FusedSiluKernel(
@@ -821,7 +823,6 @@ def _compile_bvt33_bundle(
             prep_a,
             route_grp_16,
             route_grp_16_zero,
-            dec_w1_n8,
             dec_w1_n16,
             dec_w2_64,
             dec_w2_32,
@@ -976,6 +977,8 @@ def _compile_bvt33_bundle(
         reduce_topk=reduce_topk,
         reduce_topk_accum=reduce_topk_accum,
     )
+    if dec_w1_n8 is not None:
+        progs.append(dec_w1_n8)
     if dec_w1_n16_reuse is not None:
         progs.append(dec_w1_n16_reuse)
     if dec_w1_n16_splitk is not None:
@@ -1879,7 +1882,7 @@ class Bvt33Pair8kNativeTPMoE:
                     )
                 )
                 if use_dec_n8:
-                    if self.tile_layout != "n16k128":
+                    if self.tile_layout != "n16k128" or progs.dec_w1_n8 is None:
                         raise ValueError(
                             "Bvt33 dec_n8 only decodes tile_layout='n16k128'; "
                             f"got {self.tile_layout!r}"

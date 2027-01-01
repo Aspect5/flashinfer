@@ -141,6 +141,12 @@ def _validate_query(query: DecodeLayerQuery, _device=None) -> None:
         p8_input_mode=query.p8_input_mode,
         rp2_stride=query.rp2_stride,
     )
+    if (
+        query.backend == "trellismx_p8"
+        and query.p8_input_mode == "bvt32_h128"
+        and not query.fp16_route_output
+    ):
+        raise ValueError("p8_input_mode='bvt32_h128' requires fp16_route_output=True")
 
 
 def _validate_config(
