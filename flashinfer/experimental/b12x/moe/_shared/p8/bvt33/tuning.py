@@ -50,7 +50,7 @@ _BVT33_M16_RACE_MAX_TOKENS = 2048
 _BVT33_PREFILL_CHUNK_TOKENS = 8192
 BVT33_WS_F32_CHUNK_TOKENS = 2048
 # Pure-Python copy of ops.N32K64_DEFAULT_SBITS_PACKED so tuning imports without cutlass.
-_N32K64_DEFAULT_SBITS_PACKED = 0x89AAAA
+_N32K64_DEFAULT_SBITS_PACKED = 0x89ABBB
 
 
 _BVT33_WS_F32_L2_WEIGHT_BUDGET_BYTES = 128 * 1024 * 1024
@@ -279,7 +279,13 @@ def _bvt33_default_config(query: Bvt33Query, device) -> Bvt33LaunchConfig:
         return Bvt33LaunchConfig(
             arm=arm, use_noalloc=default_noalloc, m16_w2_schedule="6c80r"
         )
-    if tokens <= 1024:
+    route_out_bytes = tokens * int(query.top_k) * int(query.hidden_size) * 2
+    if tokens <= 1024 and (
+        compact
+        or query.deterministic_prefill
+        or tokens < _BVT33_WS_RACE_MIN_TOKENS
+        or route_out_bytes <= 96 * 1024 * 1024
+    ):
         min_8w_m = 6 if compact else 16
         use_8w = bool(query.gated) and (min_8w_m <= tokens < m16_4w_min)
         arm = "m16_8w" if use_8w else "m16_4w"
@@ -455,6 +461,10 @@ def _bvt33_runtime_auto_arms_for_compact(
         route_out_fp16=route_out_fp16,
         deterministic_prefill=bool(query.deterministic_prefill),
         arm="auto",
+        experts=int(query.num_experts),
+        hidden=int(query.hidden_size),
+        intermediate=int(query.intermediate_size),
+        gated=bool(query.gated),
     )
     if tokens <= chunk_tokens:
         return (

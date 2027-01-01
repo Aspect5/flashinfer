@@ -130,6 +130,7 @@ from b12x.moe._shared.p8.bvt33.tuning import (
     BVT33_TUNING,
     Bvt33LaunchConfig,
     Bvt33Query,
+    _N32K64_DEFAULT_SBITS_PACKED,
     bvt33_launch_spec,
 )
 
@@ -1576,12 +1577,12 @@ def _check_activation(
         return
     _require(
         activation.nonlinearity == "silu"
-        and activation.swiglu_limit in (0.0, _SWIGLU_LIMIT)
+        and activation.swiglu_limit == _SWIGLU_LIMIT
         and not activation.swiglu_clamp_after_silu
         and activation.swiglu_alpha in (None, 1.0)
         and activation.swiglu_beta in (None, 0.0)
         and activation.io_dtype == torch.bfloat16,
-        "a P8 runtime serves BF16 silu-cap10 (or unclamped 0.0) TrellisMX plans; "
+        "a P8 runtime serves BF16 silu-cap10 TrellisMX plans; "
         f"the bundle declares {activation}",
     )
 
@@ -1675,9 +1676,9 @@ def attach_trellismx_p8_runtime(
     else:
         _require(
             bundle_limit is not None
-            and rt_swiglu_limit in (0.0, _SWIGLU_LIMIT)
+            and rt_swiglu_limit == _SWIGLU_LIMIT
             and rt_swiglu_limit == float(bundle_limit),
-            "the P8 runtime must match the bundle's SwiGLU clamp (10.0 silu-cap10 or 0.0 unclamped); "
+            "the P8 runtime must match the bundle's SwiGLU clamp (10.0 silu-cap10); "
             f"got runtime={_attribute(runtime, 'swiglu_limit')}, bundle={bundle_limit}",
         )
     contract = TrellisMxP8Contract(
@@ -3205,7 +3206,9 @@ def plan_p8_execution(
                 per_rate_lut=bool(getattr(spec, "per_rate_lut", False)),
                 sign_xor_mode=str(getattr(spec, "sign_xor_mode", "pair_msb")),
                 tile_layout=tile_layout,
-                rate_s_bits_packed=int(getattr(spec, "rate_s_bits_packed", 0x89AAAA)),
+                rate_s_bits_packed=int(
+                    getattr(spec, "rate_s_bits_packed", _N32K64_DEFAULT_SBITS_PACKED)
+                ),
                 use_pdl=bool(getattr(spec, "use_pdl", True)),
                 dec_w1_pre_expand_x=bool(getattr(spec, "dec_w1_pre_expand_x", False)),
                 regime0_max_r=int(getattr(spec, "regime0_max_r", 48)),

@@ -130,13 +130,65 @@ def _is_stream_capturing(stream: cuda.CUstream) -> bool:
     return cap_status != cuda.CUstreamCaptureStatus.CU_STREAM_CAPTURE_STATUS_NONE
 
 
-def _pin_ws_f32_accum_l2(
-    base_ptr: int,
+def _is_stream_idle(stream: cuda.CUstream) -> bool:
+    """Return True only when ``stream`` has no pending work (including stream gates).
+
+    ``cuCtxSetLimit`` synchronizes the CUDA context and will ABBA-deadlock if
+    called while ``stream`` is blocked on a host-released ``cuStreamWaitValue32``
+    gate (such as ``b12x`` autotuning's ``_StreamGate.hold``) or stall pipelining
+    if kernels are already queued on ``stream``.
+    """
+    st = cuda.cuStreamQuery(stream)[0]
+    return st == cuda.CUresult.CUDA_SUCCESS
+
+
+def _query_l2_persist_caps(ordinal: int) -> tuple[int, int, int]:
+    caps = _L2_PERSIST_CAPS.get(ordinal)
+    if caps is not None:
+        return caps
+    st_dev, cu_dev = cuda.cuDeviceGet(ordinal)
+    if st_dev != cuda.CUresult.CUDA_SUCCESS:
+        _L2_PERSIST_CAPS[ordinal] = (0, 0, 0)
+        return (0, 0, 0)
+    st_l2, l2_total = cuda.cuDeviceGetAttribute(
+        cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE,
+        cu_dev,
+    )
+    st_p, max_p = cuda.cuDeviceGetAttribute(
+        cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE,
+        cu_dev,
+    )
+    st_w, max_w = cuda.cuDeviceGetAttribute(
+        cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE,
+        cu_dev,
+    )
+    if (
+        st_l2 != cuda.CUresult.CUDA_SUCCESS
+        or st_p != cuda.CUresult.CUDA_SUCCESS
+        or st_w != cuda.CUresult.CUDA_SUCCESS
+        or int(l2_total) <= 0
+        or int(max_p) <= 0
+        or int(max_w) <= 0
+    ):
+        _L2_PERSIST_CAPS[ordinal] = (0, 0, 0)
+        return (0, 0, 0)
+    caps = (int(l2_total), int(max_p), int(max_w))
+    _L2_PERSIST_CAPS[ordinal] = caps
+    return caps
+
+
+def _ensure_ws_f32_l2_limit(
     nbytes: int,
     device: torch.device,
-    stream: cuda.CUstream,
+    stream: cuda.CUstream | None = None,
 ) -> bool:
-    """Pin L2-resident FP32 accumulation buffer via stream accessPolicyWindow."""
+    """Ensure context persisting-L2 limit covers ``nbytes`` without blocking active streams.
+
+    Skips compact-L2 GPUs (e.g. 24 MiB GB10) via the 32 MiB streaming-headroom
+    floor, respects any higher limit already set by ``configure_l2_persistence()``,
+    and refuses to invoke synchronizing ``cuCtxSetLimit`` while ``stream`` is
+    capturing or has queued work (including ``cuStreamWaitValue32`` tuning gates).
+    """
     if device.type != "cuda" or nbytes <= 0 or not torch.cuda.is_available():
         return False
     ordinal = (
@@ -144,38 +196,8 @@ def _pin_ws_f32_accum_l2(
         if device.index is not None
         else int(torch.cuda.current_device())
     )
-    caps = _L2_PERSIST_CAPS.get(ordinal)
     try:
-        if caps is None:
-            st_dev, cu_dev = cuda.cuDeviceGet(ordinal)
-            if st_dev != cuda.CUresult.CUDA_SUCCESS:
-                _L2_PERSIST_CAPS[ordinal] = (0, 0, 0)
-                return False
-            st_l2, l2_total = cuda.cuDeviceGetAttribute(
-                cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE,
-                cu_dev,
-            )
-            st_p, max_p = cuda.cuDeviceGetAttribute(
-                cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE,
-                cu_dev,
-            )
-            st_w, max_w = cuda.cuDeviceGetAttribute(
-                cuda.CUdevice_attribute.CU_DEVICE_ATTRIBUTE_MAX_ACCESS_POLICY_WINDOW_SIZE,
-                cu_dev,
-            )
-            if (
-                st_l2 != cuda.CUresult.CUDA_SUCCESS
-                or st_p != cuda.CUresult.CUDA_SUCCESS
-                or st_w != cuda.CUresult.CUDA_SUCCESS
-                or int(l2_total) <= 0
-                or int(max_p) <= 0
-                or int(max_w) <= 0
-            ):
-                _L2_PERSIST_CAPS[ordinal] = (0, 0, 0)
-                return False
-            caps = (int(l2_total), int(max_p), int(max_w))
-            _L2_PERSIST_CAPS[ordinal] = caps
-        l2_total, max_p, max_w = caps
+        l2_total, max_p, max_w = _query_l2_persist_caps(ordinal)
         req = int(nbytes)
         if (
             l2_total <= 0
@@ -186,37 +208,55 @@ def _pin_ws_f32_accum_l2(
             or (l2_total - req) < _L2_PERSIST_MIN_HEADROOM_BYTES
         ):
             return False
-        prev_limit = _L2_PERSIST_LIMIT_SET.get(ordinal, 0)
-        raised_limit = False
-        if prev_limit < req:
-            if _is_stream_capturing(stream):
-                return False
-            st_lim = cuda.cuCtxSetLimit(
-                cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, req
-            )[0]
-            if st_lim != cuda.CUresult.CUDA_SUCCESS:
-                return False
-            _L2_PERSIST_LIMIT_SET[ordinal] = req
-            raised_limit = True
+        cur_limit = _L2_PERSIST_LIMIT_SET.get(ordinal, 0)
+        if cur_limit < req:
+            get_limit = getattr(cuda, "cuCtxGetLimit", None)
+            if get_limit is not None:
+                st_get, hw_limit = get_limit(
+                    cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE
+                )
+                if st_get == cuda.CUresult.CUDA_SUCCESS:
+                    cur_limit = max(cur_limit, int(hw_limit))
+                    if cur_limit > 0:
+                        _L2_PERSIST_LIMIT_SET[ordinal] = cur_limit
+        if cur_limit >= req:
+            return True
+        if stream is not None and (
+            _is_stream_capturing(stream) or not _is_stream_idle(stream)
+        ):
+            return False
+        st_lim = cuda.cuCtxSetLimit(
+            cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, req
+        )[0]
+        if st_lim != cuda.CUresult.CUDA_SUCCESS:
+            return False
+        _L2_PERSIST_LIMIT_SET[ordinal] = req
+        return True
+    except Exception:
+        return False
+
+
+def _pin_ws_f32_accum_l2(
+    base_ptr: int,
+    nbytes: int,
+    device: torch.device,
+    stream: cuda.CUstream,
+) -> bool:
+    """Pin L2-resident FP32 accumulation buffer via async stream accessPolicyWindow."""
+    if not _ensure_ws_f32_l2_limit(nbytes, device, stream):
+        return False
+    try:
         attr_val = cuda.CUstreamAttrValue()
         win = attr_val.accessPolicyWindow
         win.base_ptr = int(base_ptr)
-        win.num_bytes = req
+        win.num_bytes = int(nbytes)
         win.hitRatio = 1.0
         win.hitProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_PERSISTING
         win.missProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_STREAMING
         st = cuda.cuStreamSetAttribute(
             stream, _access_policy_window_attr_id(), attr_val
         )[0]
-        if st != cuda.CUresult.CUDA_SUCCESS:
-            if raised_limit and not _is_stream_capturing(stream):
-                st_restore = cuda.cuCtxSetLimit(
-                    cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, prev_limit
-                )[0]
-                if st_restore == cuda.CUresult.CUDA_SUCCESS:
-                    _L2_PERSIST_LIMIT_SET[ordinal] = prev_limit
-            return False
-        return True
+        return st == cuda.CUresult.CUDA_SUCCESS
     except Exception:
         return False
 
@@ -225,6 +265,16 @@ def _reset_ws_f32_accum_l2(
     stream: cuda.CUstream,
     device: torch.device | None = None,
 ) -> None:
+    """Async stream-ordered reset of the accessPolicyWindow to NORMAL.
+
+    Intentionally does NOT call ``cuCtxSetLimit(..., 0)``: context-wide limit
+    mutation is unsynchronized with in-flight ``ws_fc2`` launches, wipes out
+    persistent-decode ``configure_l2_persistence()``, disables pinning inside
+    captured CUDA graphs, and deadlocks stream-gated autotuning. Compact-L2
+    devices (e.g. GB10) never raise the context limit due to the 32 MiB
+    streaming-headroom check in ``_ensure_ws_f32_l2_limit``.
+    """
+    del device
     try:
         attr_val = cuda.CUstreamAttrValue()
         win = attr_val.accessPolicyWindow
@@ -234,29 +284,6 @@ def _reset_ws_f32_accum_l2(
         win.hitProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_NORMAL
         win.missProp = cuda.CUaccessProperty.CU_ACCESS_PROPERTY_NORMAL
         cuda.cuStreamSetAttribute(stream, _access_policy_window_attr_id(), attr_val)
-    except Exception:
-        pass
-    try:
-        if device is not None:
-            if device.type != "cuda":
-                return
-            ordinal = (
-                int(device.index)
-                if device.index is not None
-                else int(torch.cuda.current_device())
-            )
-        elif torch.cuda.is_available():
-            ordinal = int(torch.cuda.current_device())
-        else:
-            return
-        if _L2_PERSIST_LIMIT_SET.get(ordinal, 0) > 0 and not _is_stream_capturing(
-            stream
-        ):
-            st_lim = cuda.cuCtxSetLimit(
-                cuda.CUlimit.CU_LIMIT_PERSISTING_L2_CACHE_SIZE, 0
-            )[0]
-            if st_lim == cuda.CUresult.CUDA_SUCCESS:
-                _L2_PERSIST_LIMIT_SET[ordinal] = 0
     except Exception:
         pass
 
@@ -1090,9 +1117,17 @@ def _bvt33_scratch_layout(
 
     # Output union: Regime 0/1 (M <= regime1_max_m) uses FP16 per-route buffer,
     # while Regime 2 ws_f32 uses L2-resident FP32 fused scatter buffer (M*H*4, chunked
-    # at 2048 tokens -> 40 MiB <= 96-128 MiB L2) instead of 240-480 MiB route_output.
+    # at 2048 tokens -> 40-48 MiB <= 96-128 MiB L2) instead of 144-480 MiB route_output.
+    # Explicit arm="ws_f32" never executes Regime 0/1 or writes route_output on any
+    # chunk, so sizing ro_nb=0 avoids reserving an unused 144+ MiB FP16 route buffer
+    # on large-(H*topk) models (e.g., H=6144, topk=12 at M=1024/2048).
     needs_full_route_out = _needs_full_route_out(route_out_fp16, arm)
-    ro_tokens = M if needs_full_route_out else min(M, max(1, int(regime1_max_m)))
+    if arm == "ws_f32" and not route_out_fp16:
+        ro_tokens = 0
+    elif needs_full_route_out:
+        ro_tokens = M
+    else:
+        ro_tokens = min(M, max(1, int(regime1_max_m)))
     ro_nb = ro_tokens * topk * H * 2
     acc_nb = M * H * 4
     out_base = cur
@@ -1630,9 +1665,8 @@ class Bvt33Pair8kNativeTPMoE:
     def install_compiled_programs(
         self, programs: Bvt33CompiledPrograms, tokens: int = 0, config=None
     ) -> None:
-        del tokens
         if config is None:
-            _, key = self._default_spec_and_key()
+            eff_spec, key = self._default_spec_and_key()
         else:
             eff_spec = self.launch_spec(config)
             ordinal = int(self.device.index) if self.device.index is not None else 0
@@ -1640,6 +1674,29 @@ class Bvt33Pair8kNativeTPMoE:
         prev = self._compiled_by_spec.get(key)
         if prev is None or programs.ws_fc1 is not None or prev.ws_fc1 is None:
             self._compiled_by_spec[key] = programs
+        if (
+            self.device.type == "cuda"
+            and programs.ws_fc2 is not None
+            and not eff_spec.route_out_fp16
+            and int(tokens) > 0
+        ):
+            chunk_cap = bvt33_chunk_tokens(
+                regime1_max_m=eff_spec.regime1_max_m,
+                route_out_fp16=eff_spec.route_out_fp16,
+                deterministic_prefill=eff_spec.deterministic_prefill,
+                arm=eff_spec.arm,
+                experts=eff_spec.experts,
+                hidden=eff_spec.hidden,
+                intermediate=eff_spec.intermediate,
+                gated=eff_spec.gated,
+            )
+            eff_tokens = min(int(tokens), chunk_cap)
+            with torch.cuda.device(self.device):
+                _ensure_ws_f32_l2_limit(
+                    eff_tokens * self.hidden * 4,
+                    self.device,
+                    current_cuda_stream(),
+                )
 
     def _require_programs(
         self,
@@ -1829,9 +1886,20 @@ class Bvt33Pair8kNativeTPMoE:
             raise ValueError(
                 f"Bvt33 scratch too small for M={M}: {scratch_nbytes} < {req}"
             )
+        if (
+            uses_internal_route_buf
+            and offs["route_output"][1] < M * self.topk * self.hidden * 2
+        ):
+            raise ValueError(
+                f"Bvt33 Regime {regime} internal route_output requires "
+                f"{M * self.topk * self.hidden * 2} bytes, but arm={arm!r} "
+                f"allocated {offs['route_output'][1]} bytes"
+            )
 
         with torch.cuda.device(self.device):
             stream = current_cuda_stream()
+            if regime == 2 and not route_out_fp16:
+                _ensure_ws_f32_l2_limit(offs["d_accum_f32"][1], self.device, stream)
             if self.device.type == "cuda":
                 eff_sms = effective_cooperative_sms(
                     self.device, reserve_sms, stream=stream

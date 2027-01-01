@@ -16,16 +16,20 @@ def _make_fake_cuda(
     max_persist: int,
     max_window: int,
     capturing: bool = False,
+    stream_busy: bool = False,
+    initial_limit: int = 0,
     set_attr_fail: bool = False,
 ):
     calls: dict[str, list[object]] = {
         "set_limit": [],
         "set_attr": [],
     }
+    state = {"limit": int(initial_limit)}
 
     class _CUresult:
         CUDA_SUCCESS = 0
         CUDA_ERROR_INVALID_VALUE = 1
+        CUDA_ERROR_NOT_READY = 600
 
     class _CUlimit:
         CU_LIMIT_PERSISTING_L2_CACHE_SIZE = 7
@@ -78,8 +82,17 @@ def _make_fake_cuda(
         )
         return (_CUresult.CUDA_SUCCESS, status)
 
+    def cuStreamQuery(_stream):
+        return (
+            _CUresult.CUDA_ERROR_NOT_READY if stream_busy else _CUresult.CUDA_SUCCESS,
+        )
+
+    def cuCtxGetLimit(_limit_kind: int):
+        return (_CUresult.CUDA_SUCCESS, state["limit"])
+
     def cuCtxSetLimit(limit_kind: int, value: int):
         calls["set_limit"].append((limit_kind, int(value)))
+        state["limit"] = int(value)
         return (_CUresult.CUDA_SUCCESS,)
 
     def cuStreamSetAttribute(_stream, attr_id: int, attr_val):
@@ -109,6 +122,8 @@ def _make_fake_cuda(
         cuDeviceGet=cuDeviceGet,
         cuDeviceGetAttribute=cuDeviceGetAttribute,
         cuStreamIsCapturing=cuStreamIsCapturing,
+        cuStreamQuery=cuStreamQuery,
+        cuCtxGetLimit=cuCtxGetLimit,
         cuCtxSetLimit=cuCtxSetLimit,
         cuStreamSetAttribute=cuStreamSetAttribute,
     )
@@ -151,16 +166,18 @@ def test_bvt33_l2_persist_skips_compact_gb10_and_pins_resets_gb202(monkeypatch) 
     assert calls_gb202["set_attr"][-1][1:3] == (0x20000, 40 * mib)
     assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 40 * mib
 
-    # Reset clears window AND restores context limit back to 0.
+    # Async stream-ordered reset clears accessPolicyWindow WITHOUT calling cuCtxSetLimit(0)
+    # (which would race async ws_fc2, wipe configure_l2_persistence(), and deadlock gated tuning).
     bvt33_runtime._reset_ws_f32_accum_l2(stream, dev0)
     assert calls_gb202["set_attr"][-1][1:3] == (0, 0)
-    assert calls_gb202["set_limit"][-1] == (7, 0)
-    assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 0
+    assert calls_gb202["set_limit"] == [(7, 40 * mib)]
+    assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 40 * mib
 
-    # Exact 32 MiB headroom boundary (64 MiB on 96 MiB L2) is allowed.
+    # Exact 32 MiB headroom boundary (64 MiB on 96 MiB L2) raises limit once when idle.
     assert bvt33_runtime._pin_ws_f32_accum_l2(0x30000, 64 * mib, dev0, stream)
+    assert calls_gb202["set_limit"] == [(7, 40 * mib), (7, 64 * mib)]
     bvt33_runtime._reset_ws_f32_accum_l2(stream, dev0)
-    assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 0
+    assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 64 * mib
 
     # Exceeding headroom or max_persist is skipped without touching cuCtxSetLimit.
     set_limit_before = len(calls_gb202["set_limit"])
@@ -168,7 +185,7 @@ def test_bvt33_l2_persist_skips_compact_gb10_and_pins_resets_gb202(monkeypatch) 
     assert len(calls_gb202["set_limit"]) == set_limit_before
 
 
-def test_bvt33_l2_persist_respects_stream_capture_and_restores_on_attr_error(
+def test_bvt33_l2_persist_avoids_ctx_limit_deadlock_on_busy_or_capturing_streams(
     monkeypatch,
 ) -> None:
     mib = 1024 * 1024
@@ -178,7 +195,42 @@ def test_bvt33_l2_persist_respects_stream_capture_and_restores_on_attr_error(
     dev0 = torch.device("cuda", 0)
     stream = object()
 
-    # During CUDA graph capture, cuCtxSetLimit must never be called on pin or reset.
+    # Busy/gated stream (e.g. b12x _StreamGate cuStreamWaitValue32) with limit=0 must NEVER
+    # call cuCtxSetLimit (which would ABBA-deadlock against the stream gate).
+    fake_busy, calls_busy = _make_fake_cuda(
+        l2_total=96 * mib,
+        max_persist=64 * mib,
+        max_window=128 * mib,
+        stream_busy=True,
+    )
+    monkeypatch.setattr(bvt33_runtime, "cuda", fake_busy)
+    assert not bvt33_runtime._pin_ws_f32_accum_l2(0x50000, 28 * mib, dev0, stream)
+    assert calls_busy["set_limit"] == []
+
+    # When context limit was ALREADY configured (e.g. at install_compiled_programs or via
+    # configure_l2_persistence()), busy/gated streams and CUDA graph capture pin cleanly via
+    # async cuStreamSetAttribute with ZERO cuCtxSetLimit calls.
+    bvt33_runtime._L2_PERSIST_CAPS.clear()
+    bvt33_runtime._L2_PERSIST_LIMIT_SET.clear()
+    fake_pre, calls_pre = _make_fake_cuda(
+        l2_total=96 * mib,
+        max_persist=64 * mib,
+        max_window=128 * mib,
+        capturing=True,
+        stream_busy=True,
+        initial_limit=40 * mib,
+    )
+    monkeypatch.setattr(bvt33_runtime, "cuda", fake_pre)
+    assert bvt33_runtime._pin_ws_f32_accum_l2(0x50000, 28 * mib, dev0, stream)
+    assert calls_pre["set_limit"] == []
+    assert calls_pre["set_attr"][-1][1:3] == (0x50000, 28 * mib)
+    bvt33_runtime._reset_ws_f32_accum_l2(stream, dev0)
+    assert calls_pre["set_limit"] == []
+    assert calls_pre["set_attr"][-1][1:3] == (0, 0)
+
+    # During CUDA graph capture with limit < req, cuCtxSetLimit must never be called.
+    bvt33_runtime._L2_PERSIST_CAPS.clear()
+    bvt33_runtime._L2_PERSIST_LIMIT_SET.clear()
     fake_cap, calls_cap = _make_fake_cuda(
         l2_total=96 * mib,
         max_persist=64 * mib,
@@ -188,12 +240,8 @@ def test_bvt33_l2_persist_respects_stream_capture_and_restores_on_attr_error(
     monkeypatch.setattr(bvt33_runtime, "cuda", fake_cap)
     assert not bvt33_runtime._pin_ws_f32_accum_l2(0x50000, 40 * mib, dev0, stream)
     assert calls_cap["set_limit"] == []
-    bvt33_runtime._L2_PERSIST_LIMIT_SET[0] = 40 * mib
-    bvt33_runtime._reset_ws_f32_accum_l2(stream, dev0)
-    assert calls_cap["set_limit"] == []
-    assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 40 * mib
 
-    # If cuStreamSetAttribute fails after cuCtxSetLimit, limit is restored to previous value.
+    # Failed cuStreamSetAttribute returns False cleanly without breaking context limit.
     bvt33_runtime._L2_PERSIST_CAPS.clear()
     bvt33_runtime._L2_PERSIST_LIMIT_SET.clear()
     fake_err, calls_err = _make_fake_cuda(
@@ -205,8 +253,7 @@ def test_bvt33_l2_persist_respects_stream_capture_and_restores_on_attr_error(
     )
     monkeypatch.setattr(bvt33_runtime, "cuda", fake_err)
     assert not bvt33_runtime._pin_ws_f32_accum_l2(0x60000, 40 * mib, dev0, stream)
-    assert calls_err["set_limit"] == [(7, 40 * mib), (7, 0)]
-    assert bvt33_runtime._L2_PERSIST_LIMIT_SET[0] == 0
+    assert calls_err["set_limit"] == [(7, 40 * mib)]
 
 
 def _make_cpu_bvt33_runtime(
@@ -617,11 +664,444 @@ def test_bvt33_run_chunk_refuses_dec_n8_on_hybrid_layouts(
     with pytest.raises(ValueError, match="dec_n8"):
         rt._run_chunk(
             x,
-            wts,
             ids,
+            wts,
             out,
             scratch=scratch,
             prepacked_input=False,
             per_route_out=False,
             config=Bvt33LaunchConfig(arm="dec_n8"),
         )
+
+
+def test_bvt33_ws_f32_omits_unused_route_output_scratch() -> None:
+    from b12x.moe._shared.p8.bvt33.runtime import (
+        Bvt33ProgramSpec,
+        _bvt33_scratch_layout,
+        bvt33_capacity_scratch_nbytes,
+    )
+    from b12x.moe._shared.p8.bvt33.tuning import (
+        BVT33_BACKEND,
+        BVT33_TUNING,
+        Bvt33LaunchConfig,
+        Bvt33Query,
+        bvt33_launch_spec,
+    )
+    from b12x.preparation import DeviceIdentity
+
+    # Large-(H*topk) geometry: E=896, H=6144, I=256, top_k=12.
+    # Explicit arm="ws_f32" never writes route_output, so scratch stays <= 75 MiB
+    # at M=1024/2048 instead of reserving an unused 144 MiB FP16 route buffer.
+    offs_ws, req_ws = _bvt33_scratch_layout(
+        896, 6144, 256, 12, 2048, regime1_max_m=1024, arm="ws_f32"
+    )
+    assert offs_ws["route_output"][1] == 0
+    assert offs_ws["d_accum_f32"][1] == 2048 * 6144 * 4
+    assert req_ws < 80 * 1024 * 1024
+
+    spec_base = Bvt33ProgramSpec(
+        experts=896,
+        hidden=6144,
+        intermediate=256,
+        topk=12,
+        tile_layout="hyb_n32k64",
+        sign_xor_mode="hash_msb_d2",
+        activation="silu",
+    )
+    spec_ws = bvt33_launch_spec(spec_base, Bvt33LaunchConfig(arm="ws_f32"))
+    assert bvt33_capacity_scratch_nbytes(spec_ws, 1024) < 40 * 1024 * 1024
+    assert bvt33_capacity_scratch_nbytes(spec_ws, 2048) < 80 * 1024 * 1024
+
+    # Default arm="auto" preserves legacy route_output sizing for remainder chunks.
+    offs_auto, _ = _bvt33_scratch_layout(
+        896, 6144, 256, 12, 2048, regime1_max_m=1024, arm="auto"
+    )
+    assert offs_auto["route_output"][1] == 1024 * 12 * 6144 * 2
+
+    sm120 = DeviceIdentity(
+        vendor="nvidia",
+        product_name="RTX PRO 6000",
+        compute_capability=(12, 0),
+        sm_count=188,
+    )
+    q_large_1024 = Bvt33Query(
+        backend=BVT33_BACKEND,
+        package="bvt33_pair8k",
+        options="",
+        num_experts=896,
+        hidden_size=6144,
+        intermediate_size=256,
+        top_k=12,
+        num_tokens=1024,
+        tile_layout="hyb_n32k64",
+        activation="silu",
+    )
+    assert BVT33_TUNING.default_config(q_large_1024, sm120).arm == "ws_f32"
+
+    # DS-4.1 (H=5120, top_k=8 -> 80 MiB <= 96 MiB L2) keeps m16_4w default at M=1024.
+    q_ds41_1024 = Bvt33Query(
+        backend=BVT33_BACKEND,
+        package="bvt33_pair8k",
+        options="",
+        num_experts=384,
+        hidden_size=5120,
+        intermediate_size=1024,
+        top_k=8,
+        num_tokens=1024,
+        tile_layout="hyb_n32k64",
+        activation="clamped_relu2",
+    )
+    assert BVT33_TUNING.default_config(q_ds41_1024, sm120).arm == "m16_4w"
+
+
+def test_bvt33_default_rate_sbits_packed_matches_ops() -> None:
+    from b12x.moe._shared.p8.bvt33.ops import N32K64_DEFAULT_SBITS_PACKED
+    from b12x.moe._shared.p8.bvt33.runtime import Bvt33ProgramSpec
+    from b12x.moe._shared.p8.bvt33.tuning import (
+        BVT33_BACKEND,
+        Bvt33Query,
+        _N32K64_DEFAULT_SBITS_PACKED,
+    )
+
+    assert _N32K64_DEFAULT_SBITS_PACKED == N32K64_DEFAULT_SBITS_PACKED == 0x89ABBB
+    spec = Bvt33ProgramSpec(experts=384, hidden=5120, intermediate=1152, topk=6)
+    q = Bvt33Query(
+        backend=BVT33_BACKEND,
+        package="b12x.bvt33",
+        options="default",
+        num_experts=384,
+        hidden_size=5120,
+        intermediate_size=1152,
+        top_k=6,
+        num_tokens=16,
+    )
+    assert q.rate_s_bits_packed == spec.rate_s_bits_packed == 0x89ABBB
+
+
+def test_non_bvt_pair_attach_rejects_unclamped_zero_swiglu_limit(
+    tmp_path, monkeypatch
+) -> None:
+    from dataclasses import replace
+    import hashlib
+    import importlib.util
+    import sys
+
+    from b12x.moe.fused_moe.trellismx_p8 import (
+        TrellisMxP8Backend,
+        TrellisMxP8IncompatibleError,
+        attach_trellismx_p8_runtime,
+    )
+    from tests.experimental.b12x.moe import test_trellismx_p8_attachment as att_mod
+
+    package = tmp_path / "b12x_fake_root_zero"
+    p8_dir = package / "moe" / "_shared" / "p8"
+    p8_dir.mkdir(parents=True)
+    runtime_file = p8_dir / "runtime.py"
+    runtime_file.write_text(att_mod._RUNTIME_SOURCE)
+    mod_spec = importlib.util.spec_from_file_location(
+        "_test_fake_p8_runtime", runtime_file
+    )
+    assert mod_spec is not None and mod_spec.loader is not None
+    mod = importlib.util.module_from_spec(mod_spec)
+    sys.modules["_test_fake_p8_runtime"] = mod
+    mod_spec.loader.exec_module(mod)
+    monkeypatch.setattr(TrellisMxP8Backend, "root", lambda self: package)
+    fake_backend = TrellisMxP8Backend(
+        package="b12x",
+        files={
+            "moe/_shared/p8/runtime.py": hashlib.sha256(
+                runtime_file.read_bytes()
+            ).hexdigest()
+        },
+        upstream="test double",
+    )
+    try:
+        t_att, m_att = att_mod._sidecar()
+        base_bundle = att_mod._prepare(t_att, m_att)
+        zero_act = replace(base_bundle.plan.activation, swiglu_limit=0.0)
+        zero_bundle = replace(
+            base_bundle, plan=replace(base_bundle.plan, activation=zero_act)
+        )
+        legacy_rt = mod.FakeP8Runtime(
+            t_att,
+            att_mod._record(zero_bundle),
+            top_k=att_mod._TOP_K,
+            swiglu_limit=0.0,
+        )
+        with pytest.raises(TrellisMxP8IncompatibleError, match="silu-cap10"):
+            attach_trellismx_p8_runtime(zero_bundle, legacy_rt, backend=fake_backend)
+
+        # bvt_pair_e4m3_v1 continues to allow unclamped swiglu_limit=0.0.
+        bvt_rt = mod.FakeP8Runtime(
+            t_att,
+            att_mod._record(zero_bundle),
+            top_k=att_mod._TOP_K,
+            codec_contract="bvt_pair_e4m3_v1",
+            activation="silu",
+            swiglu_limit=0.0,
+        )
+        attached = attach_trellismx_p8_runtime(
+            zero_bundle, bvt_rt, backend=fake_backend
+        )
+        assert attached.plan.activation.swiglu_limit == 0.0
+    finally:
+        sys.modules.pop("_test_fake_p8_runtime", None)
+
+
+def test_w4a8_mx_trellis_alignment_scopes_mod64_to_trellismx_only() -> None:
+    from b12x.moe._shared.execution import make_moe_spec, plan_moe_weight_preparation
+
+    # trellismx allows intermediate_size % 64 == 0 (e.g. TP=4 tail-64 I_local=576)
+    # and still rejects non-multiple-of-64 widths.
+    tmx_spec = make_moe_spec(
+        quant_mode="w4a8_mx",
+        source_format="trellismx",
+        activation="silu",
+        io_dtype="bfloat16",
+        w13_layout="w13",
+    )
+    plan_tmx = plan_moe_weight_preparation(
+        tmx_spec,
+        num_experts=384,
+        hidden_size=5120,
+        intermediate_size=576,
+        trellis_codebook="procedural_npk",
+    )
+    assert plan_tmx is not None
+    with pytest.raises(ValueError, match="intermediate_size % 64 == 0"):
+        plan_moe_weight_preparation(
+            tmx_spec,
+            num_experts=384,
+            hidden_size=5120,
+            intermediate_size=544,
+            trellis_codebook="procedural_npk",
+        )
+
+    # exl3 remains fail-closed at intermediate_size % 128 == 0 (passes at 512, fails at 576).
+    exl3_spec = make_moe_spec(
+        quant_mode="w4a8_mx",
+        source_format="exl3",
+        activation="silu",
+        io_dtype="bfloat16",
+        w13_layout="w13",
+    )
+    assert (
+        plan_moe_weight_preparation(
+            exl3_spec,
+            num_experts=32,
+            hidden_size=5120,
+            intermediate_size=512,
+            trellis_codebook="lut_e4m3",
+        )
+        is not None
+    )
+    with pytest.raises(ValueError, match="intermediate_size % 128 == 0"):
+        plan_moe_weight_preparation(
+            exl3_spec,
+            num_experts=32,
+            hidden_size=5120,
+            intermediate_size=576,
+            trellis_codebook="lut_e4m3",
+        )
+
+
+def test_bvt33_decode_layer_run_validates_tensors_and_live_bpsm_capture(
+    monkeypatch,
+) -> None:
+    from contextlib import nullcontext
+    import inspect
+
+    from b12x.decode import _bvt33_layer as bvt33_dec
+    from b12x.decode._mhc_norm import (
+        EPILOGUE_COLLAPSE_FINAL_NORM_WITH_UNNORMED,
+        EPILOGUE_FUSED_NEXT_PRE_ATTN,
+    )
+
+    # Dead constructor attributes must no longer exist on Bvt33DecodeLayerKernel.
+    sig = inspect.signature(bvt33_dec.Bvt33DecodeLayerKernel.__init__)
+    assert "device_slot_selection" not in sig.parameters
+    assert "slot_bias" not in sig.parameters
+
+    def _make_runner(**kernel_kwargs):
+        kernel = bvt33_dec.Bvt33DecodeLayerKernel(
+            hidden_size=5120,
+            inter_local=1152,
+            experts=384,
+            top_k=6,
+            local_groups=4,
+            rank_dim=1024,
+            group_width=4096,
+            world_size=1,
+            rank=0,
+            max_tokens=16,
+            **kernel_kwargs,
+        )
+        bundle = bvt33_dec._CompiledBvt33DecodeBundle(
+            compiled=SimpleNamespace(),
+            kernel=kernel,
+            layout=kernel.scratch_layout(),
+            measured_bpsm=None,
+        )
+        monkeypatch.setattr(
+            bvt33_dec, "_compile_bvt33_decode_cubin", lambda *a, **kw: bundle
+        )
+        monkeypatch.setattr(bvt33_dec, "attach_programs", lambda fn, *_p: fn)
+        runner = bvt33_dec.compile_bvt33_decode_layer.__wrapped__(
+            0,
+            hidden_size=5120,
+            inter_local=1152,
+            experts=384,
+            top_k=6,
+            local_groups=4,
+            rank_dim=1024,
+            group_width=4096,
+            world_size=1,
+            rank=0,
+            max_tokens=16,
+            **kernel_kwargs,
+        )
+        return runner, bundle
+
+    t_dummy = torch.zeros((4,), dtype=torch.uint8)
+    resid = torch.zeros((2, 4, 5120), dtype=torch.bfloat16)
+    lut_ok = torch.zeros((4096,), dtype=torch.uint16)
+
+    def _aligned_scratch(nbytes: int) -> torch.Tensor:
+        raw = torch.zeros((nbytes + 256,), dtype=torch.uint8)
+        off = (-raw.data_ptr()) % 256
+        return raw[off : off + nbytes]
+
+    def _full_kwargs(layout):
+        return {
+            "attn_out": t_dummy,
+            "resid_in": resid,
+            "resid_out": resid,
+            "w1_codes": t_dummy,
+            "w1_offsets": t_dummy,
+            "w1_rates": t_dummy,
+            "w1_scales": t_dummy,
+            "w2_codes": t_dummy,
+            "w2_offsets": t_dummy,
+            "w2_rates": t_dummy,
+            "w2_scales": t_dummy,
+            "lut_u16": lut_ok,
+            "router_w": t_dummy,
+            "scratch": _aligned_scratch(layout.total_bytes),
+            "positions": t_dummy,
+            "cos_sin": t_dummy,
+            "wo_a_w": t_dummy,
+            "wo_a_s": t_dummy,
+            "wo_b_w": t_dummy,
+            "wo_b_s": t_dummy,
+            "attn_fn": t_dummy,
+            "attn_scale": t_dummy,
+            "attn_bias": t_dummy,
+            "ffn_norm_w": t_dummy,
+            "ffn_fn": t_dummy,
+            "ffn_scale": t_dummy,
+            "ffn_bias": t_dummy,
+            "next_norm_w": t_dummy,
+            "correction_bias": t_dummy,
+            "next_y_norm": t_dummy,
+            "next_y_fp8": t_dummy,
+            "next_y_sf_rows": t_dummy,
+            "next_y_sf_mma": t_dummy,
+        }
+
+    # 1. Missing required feature-gated tensors fail closed instead of aliasing live scratch.
+    runner, bundle = _make_runner(
+        shared_inter=256,
+        has_image_bias=True,
+        has_valid_tokens=True,
+        has_token_scale=True,
+        write_stream_mean=True,
+        epilogue_mode=EPILOGUE_FUSED_NEXT_PRE_ATTN,
+        emit_next_mxfp8=True,
+    )
+    kw = _full_kwargs(bundle.layout)
+    with pytest.raises(
+        ValueError,
+        match="token_scale.*image_bias.*image_mask.*num_valid_tokens.*sh_gu_w.*stream_mean",
+    ):
+        runner(**kw)
+
+    # Also check head_hidden and non-fn branches.
+    runner_head, bundle_head = _make_runner(
+        has_attn_fn=False,
+        run_ffn_fn=False,
+        epilogue_mode=EPILOGUE_COLLAPSE_FINAL_NORM_WITH_UNNORMED,
+        emit_next_mxfp8=False,
+    )
+    kw_head = _full_kwargs(bundle_head.layout)
+    with pytest.raises(
+        ValueError,
+        match="attn_post_in.*ffn_post_in.*head_hidden",
+    ):
+        runner_head(**kw_head)
+
+    # 2. Undersized lut_u16 fails closed.
+    runner_base, bundle_base = _make_runner()
+    kw_lut = _full_kwargs(bundle_base.layout)
+    kw_lut["lut_u16"] = torch.zeros((2048,), dtype=torch.uint16)
+    with pytest.raises(ValueError, match="lut_u16 too small"):
+        runner_base(**kw_lut)
+
+    # 3. Live _refresh_measured_bpsm() updates bundle.measured_bpsm and is observed by run().
+    launched_args: list[tuple] = []
+    query_calls: list[dict[str, object]] = []
+    query_return = {"value": 3}
+
+    def _fake_query(_compiled, **qkw):
+        query_calls.append(qkw)
+        return query_return["value"]
+
+    monkeypatch.setattr(bvt33_dec, "query_persistent_blocks_per_sm", _fake_query)
+    monkeypatch.setattr(bvt33_dec, "get_active_sm_count", lambda *_a, **_kw: 188)
+    monkeypatch.setattr(bvt33_dec, "require_min_compute_sms", lambda *_a, **_kw: None)
+    monkeypatch.setattr(bvt33_dec, "cuda_device_context", lambda _d: nullcontext())
+    monkeypatch.setattr(
+        bvt33_dec, "cuda_stream_from_int_or_current", lambda s, _d: s or 0
+    )
+    monkeypatch.setattr(
+        bvt33_dec, "run_compiled", lambda _c, args: launched_args.append(args)
+    )
+    monkeypatch.setattr(torch.cuda, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device", lambda _d: nullcontext())
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda _d=None: 0)
+
+    assert runner_base._refresh_measured_bpsm() == 3
+    assert bundle_base.measured_bpsm == 3
+    assert runner_base.measured_blocks_per_sm == 3
+    query_calls.clear()
+    runner_base(**_full_kwargs(bundle_base.layout))
+    # run() must observe the refreshed bundle.measured_bpsm without re-querying!
+    assert query_calls == []
+    assert int(launched_args[-1][-2]) == 188 * min(
+        bundle_base.kernel.target_ctas_per_sm, 3
+    )
+
+    # 4. measured_bpsm == 0 refuses persistent launch.
+    bundle_base.measured_bpsm = 0
+    with pytest.raises(RuntimeError, match="0 active blocks/SM"):
+        runner_base(**_full_kwargs(bundle_base.layout))
+
+    # 5. Unmeasured occupancy with an explicit capturing raw-int stream must refuse
+    #    with allow_load=False (never triggering cuLibraryLoad inside capture).
+    bundle_base.measured_bpsm = None
+    query_return["value"] = None
+    query_calls.clear()
+    fake_cap_cuda = SimpleNamespace(
+        CUresult=SimpleNamespace(CUDA_SUCCESS=0),
+        CUstreamCaptureStatus=SimpleNamespace(
+            CU_STREAM_CAPTURE_STATUS_NONE=0,
+            CU_STREAM_CAPTURE_STATUS_ACTIVE=1,
+        ),
+        CUstream=lambda s: int(s),
+        cuStreamIsCapturing=lambda _s: (0, 1),
+    )
+    monkeypatch.setattr(bvt33_dec, "cuda", fake_cap_cuda)
+    with pytest.raises(RuntimeError, match="CUDA graph capture"):
+        runner_base(**_full_kwargs(bundle_base.layout), stream=0x1234)
+    assert len(query_calls) == 1
+    assert query_calls[0]["allow_load"] is False
+    assert query_calls[0]["stream"] == 0x1234

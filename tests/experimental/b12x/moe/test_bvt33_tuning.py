@@ -511,7 +511,7 @@ def test_bvt33_query_distinguishes_all_compile_and_dispatch_spec_fields() -> Non
         ("sign_xor_mode", "hash_msb_d2"),
         ("lut_entries", 2048),
         ("per_rate_lut", True),
-        ("rate_s_bits_packed", 0x89ABBB),
+        ("rate_s_bits_packed", 0x89AABB),
         ("gated", False),
         ("clamp_scale", 0.0),
     ):
@@ -573,7 +573,7 @@ def test_bvt33_compile_programs_gates_need_prefill_without_cross_spec_bleed(
     rt.per_rate_lut = False
     rt.sign_xor_mode = "pair_msb"
     rt.tile_layout = "n16k128"
-    rt.rate_s_bits_packed = 0x89AAAA
+    rt.rate_s_bits_packed = 0x89ABBB
     rt.use_pdl = True
     rt.use_noalloc = False
     rt.dec_w1_pre_expand_x = False
@@ -768,6 +768,46 @@ def test_bvt33_equivalence_key_matches_runtime_auto_dispatch(monkeypatch) -> Non
         )["arm"]
         == "ws_f32"
     )
+
+    # Large (>128 MiB weights) DS-4.1 geometry uses 8192-token chunks for ws_f32,
+    # so M=3000 runs as a single ws_f32 chunk (uses_m16=False), whereas a small
+    # (<=128 MiB) model chunks at 2048 -> 2048 (ws_f32) + 952 (m16_4w) -> arm="auto".
+    q_ds41_3000 = _query(
+        3000,
+        top_k=6,
+        route_out_fp16=False,
+        regime1_max_m=1024,
+    )
+    ek_ds41_3000 = _bvt33_equivalence_key(
+        q_ds41_3000, _SM120_188, Bvt33LaunchConfig(arm="auto", m16_w2_schedule="4c96r")
+    )
+    assert ek_ds41_3000["arm"] == "ws_f32"
+    assert ek_ds41_3000["m16_w2_schedule"] == "6c80r"
+    assert ek_ds41_3000 == _bvt33_equivalence_key(
+        q_ds41_3000, _SM120_188, Bvt33LaunchConfig(arm="ws_f32")
+    )
+
+    q_small_3000 = Bvt33Query(
+        backend=BVT33_BACKEND,
+        package="b12x.bvt33",
+        options="default",
+        num_experts=32,
+        hidden_size=1024,
+        intermediate_size=512,
+        top_k=6,
+        num_tokens=3000,
+        regime1_max_m=1024,
+        route_out_fp16=False,
+    )
+    ek_small_3000_4c = _bvt33_equivalence_key(
+        q_small_3000, _SM120_188, Bvt33LaunchConfig(arm="auto", m16_w2_schedule="4c96r")
+    )
+    ek_small_3000_6c = _bvt33_equivalence_key(
+        q_small_3000, _SM120_188, Bvt33LaunchConfig(arm="auto", m16_w2_schedule="6c80r")
+    )
+    assert ek_small_3000_4c["arm"] == "auto"
+    assert ek_small_3000_4c["m16_w2_schedule"] == "4c96r"
+    assert ek_small_3000_4c != ek_small_3000_6c
 
     # Unknown device stays conservative only when SM-count threshold affects dispatch.
     assert (

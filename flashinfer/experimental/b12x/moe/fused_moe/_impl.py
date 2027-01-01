@@ -19500,7 +19500,8 @@ def _validate_trellismx_binding(
         rep_contract is not None
         and str(getattr(rep_contract, "codec_contract", "")) == "bvt_pair_e4m3_v1"
     )
-    plan_activation = str(getattr(experts.plan, "activation", "silu"))
+    act = getattr(experts.plan, "activation", "silu")
+    plan_activation = str(getattr(act, "nonlinearity", act))
     if (
         rep_contract is not None
         and getattr(rep_contract, "activation", None) is not None

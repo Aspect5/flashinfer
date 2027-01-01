@@ -3990,8 +3990,6 @@ class Bvt33DecodeLayerKernel:
         sinkhorn_iters: int = 20,
         swiglu_limit: float | None = None,
         emit_next_mxfp8: bool = True,
-        device_slot_selection: bool = False,
-        slot_bias: int = 0,
         num_banks: int = LAMPORT_NUM_BANKS,
         ffn_only: bool = False,
         use_pdl: bool = True,
@@ -4112,8 +4110,6 @@ class Bvt33DecodeLayerKernel:
         self.has_swiglu_limit = swiglu_limit is not None
         self.swiglu_limit = 0.0 if swiglu_limit is None else float(swiglu_limit)
         self.emit_next_mxfp8 = bool(emit_next_mxfp8)
-        self.device_slot_selection = bool(device_slot_selection)
-        self.slot_bias = int(slot_bias) & 1 if self.device_slot_selection else 0
         if int(num_banks) < 1:
             raise ValueError(
                 f"Bvt33DecodeLayerKernel requires num_banks >= 1, got {num_banks}"
@@ -13674,8 +13670,6 @@ def _compile_bvt33_decode_cubin(
         sinkhorn_iters=sinkhorn_iters,
         swiglu_limit=swiglu_limit,
         emit_next_mxfp8=emit_next_mxfp8,
-        device_slot_selection=True,
-        slot_bias=0,
         num_banks=num_banks,
         use_pdl=use_pdl,
     )
@@ -13882,7 +13876,6 @@ def compile_bvt33_decode_layer(
     compiled = bundle.compiled
     kernel = bundle.kernel
     layout = bundle.layout
-    measured_bpsm = bundle.measured_bpsm
     rank_i32 = int(rank)
     slot_mode_i32 = encode_slot_mode(device_slot_selection, slot_bias)
 
@@ -13957,6 +13950,111 @@ def compile_bvt33_decode_layer(
             raise ValueError(
                 f"rows={m} exceeds compiled max_tokens={kernel.max_tokens}"
             )
+        missing_tensors: list[str] = []
+        if not kernel.ffn_only:
+            for name, val in (
+                ("wo_a_w", wo_a_w),
+                ("wo_a_s", wo_a_s),
+                ("wo_b_w", wo_b_w),
+                ("wo_b_s", wo_b_s),
+                ("ffn_norm_w", ffn_norm_w),
+            ):
+                if val is None:
+                    missing_tensors.append(name)
+            if kernel.fuse_inv_rope:
+                if positions is None:
+                    missing_tensors.append("positions")
+                if cos_sin is None:
+                    missing_tensors.append("cos_sin")
+            if kernel.has_attn_fn:
+                for name, val in (
+                    ("attn_fn", attn_fn),
+                    ("attn_scale", attn_scale),
+                    ("attn_bias", attn_bias),
+                ):
+                    if val is None:
+                        missing_tensors.append(name)
+            else:
+                for name, val in (
+                    ("attn_post_in", attn_post_in),
+                    ("attn_comb_in", attn_comb_in),
+                    ("attn_pre_in", attn_pre_in),
+                ):
+                    if val is None:
+                        missing_tensors.append(name)
+            if kernel.has_token_scale and token_scale is None:
+                missing_tensors.append("token_scale")
+        if kernel.has_correction_bias and correction_bias is None:
+            missing_tensors.append("correction_bias")
+        if kernel.has_image_bias:
+            if image_bias is None:
+                missing_tensors.append("image_bias")
+            if image_mask is None:
+                missing_tensors.append("image_mask")
+        if kernel.has_valid_tokens and num_valid_tokens is None:
+            missing_tensors.append("num_valid_tokens")
+        if kernel.has_shared_expert:
+            for name, val in (
+                ("sh_gu_w", sh_gu_w),
+                ("sh_gu_s", sh_gu_s),
+                ("sh_down_w", sh_down_w),
+                ("sh_down_s", sh_down_s),
+            ):
+                if val is None:
+                    missing_tensors.append(name)
+        if kernel.run_ffn_fn:
+            for name, val in (
+                ("ffn_fn", ffn_fn),
+                ("ffn_scale", ffn_scale),
+                ("ffn_bias", ffn_bias),
+            ):
+                if val is None:
+                    missing_tensors.append(name)
+        else:
+            if ffn_post_in is None:
+                missing_tensors.append("ffn_post_in")
+            if ffn_comb_in is None:
+                missing_tensors.append("ffn_comb_in")
+            if (
+                kernel.epilogue_mode == EPILOGUE_FUSED_NEXT_PRE_ATTN
+                and next_pre_mix is None
+            ):
+                missing_tensors.append("next_pre_mix")
+        if kernel.write_stream_mean and stream_mean is None:
+            missing_tensors.append("stream_mean")
+        if kernel.epilogue_mode != EPILOGUE_POST_ONLY:
+            if next_norm_w is None:
+                missing_tensors.append("next_norm_w")
+            if next_y_norm is None:
+                missing_tensors.append("next_y_norm")
+        if (
+            kernel.emit_next_mxfp8
+            and kernel.epilogue_mode == EPILOGUE_FUSED_NEXT_PRE_ATTN
+        ):
+            for name, val in (
+                ("next_y_fp8", next_y_fp8),
+                ("next_y_sf_rows", next_y_sf_rows),
+                ("next_y_sf_mma", next_y_sf_mma),
+            ):
+                if val is None:
+                    missing_tensors.append(name)
+        if (
+            kernel.epilogue_mode == EPILOGUE_COLLAPSE_FINAL_NORM_WITH_UNNORMED
+            and head_hidden is None
+        ):
+            missing_tensors.append("head_hidden")
+        if missing_tensors:
+            raise ValueError(
+                "Bvt33DecodeLayerKernel missing required tensor(s) for compiled features: "
+                + ", ".join(missing_tensors)
+            )
+        lut_nbytes = int(lut_u16.numel()) * int(lut_u16.element_size())
+        req_lut_nbytes = int(kernel.lut_entries) * 2
+        if lut_nbytes < req_lut_nbytes:
+            raise ValueError(
+                f"lut_u16 too small: need {req_lut_nbytes} B for "
+                f"lut_entries={kernel.lut_entries}, got {lut_nbytes} B"
+            )
         if work_scratch is None:
             if scratch.numel() * scratch.element_size() < layout.total_bytes:
                 raise ValueError(
@@ -13978,13 +14076,16 @@ def compile_bvt33_decode_layer(
             work_addr = int(work_scratch.data_ptr())
 
         eff_slot_mode = slot_mode_i32 if slot_mode is None else int(slot_mode)
+        two_shot_ar = (not kernel.ffn_only and kernel.transport == "rsag") or (
+            kernel.mlp_transport == "rsag"
+        )
         if kernel.world_size > 1:
             validate_tile_ar_ipc_params(
                 label="Bvt33DecodeLayerKernel",
                 world_size=kernel.world_size,
                 tokens=m,
                 hidden_size=kernel.hidden_size,
-                two_shot=(kernel.transport == "rsag" or kernel.mlp_transport == "rsag"),
+                two_shot=two_shot_ar,
                 num_banks=kernel.num_banks,
                 peer_table_address=peer_table_address,
                 signal_table_address=signal_table_address,
@@ -13997,27 +14098,59 @@ def compile_bvt33_decode_layer(
                 use_pdl=kernel.use_pdl,
             )
 
-        target_dev = resid_in.device
-        eff_stream = torch.cuda.current_stream(target_dev) if stream is None else stream
-        nonlocal measured_bpsm
-        if measured_bpsm is None:
-            capturing = (
-                torch.cuda.is_current_stream_capturing() if stream is None else False
-            )
-            bpsm_q = query_persistent_blocks_per_sm(
+        target_dev = (
+            resid_in.device
+            if resid_in.device.type == "cuda"
+            else torch.device("cuda", ordinal)
+        )
+        eff_stream = stream
+        if eff_stream is None and torch.cuda.is_initialized():
+            eff_stream = torch.cuda.current_stream(target_dev)
+        measured_bpsm = bundle.measured_bpsm
+        if measured_bpsm is None and torch.cuda.is_initialized():
+            allow_load = True
+            if isinstance(eff_stream, int) and eff_stream != 0:
+                st_cap, cap_status = cuda.cuStreamIsCapturing(cuda.CUstream(eff_stream))
+                if (
+                    st_cap != cuda.CUresult.CUDA_SUCCESS
+                    or cap_status
+                    != cuda.CUstreamCaptureStatus.CU_STREAM_CAPTURE_STATUS_NONE
+                ):
+                    allow_load = False
+            measured_bpsm = query_persistent_blocks_per_sm(
                 compiled,
                 threads=kernel.threads,
                 dynamic_smem_bytes=0,
-                allow_load=(not capturing),
-                device=target_dev.index if target_dev.index is not None else ordinal,
+                allow_load=allow_load,
+                device=target_dev,
+                stream=eff_stream,
             )
-            if bpsm_q is not None:
-                measured_bpsm = bpsm_q
-                bundle.measured_bpsm = bpsm_q
-                run.measured_blocks_per_sm = bpsm_q
-            elif capturing:
+            if measured_bpsm is not None:
+                bundle.measured_bpsm = measured_bpsm
+                run.measured_blocks_per_sm = measured_bpsm
+        if measured_bpsm == 0:
+            raise RuntimeError(
+                "Bvt33DecodeLayerKernel reported 0 active blocks/SM; refusing persistent launch"
+            )
+        if measured_bpsm is None and torch.cuda.is_initialized():
+            with torch.cuda.device(target_dev):
+                if isinstance(eff_stream, torch.cuda.Stream):
+                    with torch.cuda.stream(eff_stream):
+                        capturing_now = torch.cuda.is_current_stream_capturing()
+                elif isinstance(eff_stream, int) and eff_stream != 0:
+                    st_cap, cap_status = cuda.cuStreamIsCapturing(
+                        cuda.CUstream(eff_stream)
+                    )
+                    capturing_now = (
+                        st_cap != cuda.CUresult.CUDA_SUCCESS
+                        or cap_status
+                        != cuda.CUstreamCaptureStatus.CU_STREAM_CAPTURE_STATUS_NONE
+                    )
+                else:
+                    capturing_now = torch.cuda.is_current_stream_capturing()
+            if capturing_now:
                 raise RuntimeError(
-                    "Bvt33DecodeLayerKernel occupancy must be queried outside CUDA graph capture; "
+                    "Bvt33DecodeLayerKernel occupancy is unmeasured during CUDA graph capture; "
                     "call load_programs() or run one eager warmup launch before capturing"
                 )
         active_sms = max(1, int(get_active_sm_count(target_dev, stream=eff_stream)))
@@ -14147,7 +14280,7 @@ def compile_bvt33_decode_layer(
 
     run.kernel = kernel
     run.layout = layout
-    run.measured_blocks_per_sm = measured_bpsm
+    run.measured_blocks_per_sm = bundle.measured_bpsm
     run._refresh_measured_bpsm = _refresh_measured_bpsm
     return attach_programs(run, compiled)
 
