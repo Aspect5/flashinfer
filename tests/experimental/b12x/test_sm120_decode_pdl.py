@@ -3504,7 +3504,7 @@ def test_mxfp8_tc_gemv_rhs_prefetch_ready_cache_normalization_cpu(
         )
         assert fn_nopdl_t is fn_nopdl_f
         assert len(compiled_specs) == 1
-        assert compiled_specs[0][:2] == ("gemm.blockscaled.mxfp8_tc_gemv", 22)
+        assert compiled_specs[0][:2] == ("gemm.blockscaled.mxfp8_tc_gemv", 23)
 
         fn_pdl_f = compile_mxfp8_tc_gemv(
             0, 1792, 5120, 5120, 8, 1, 8, 16, use_pdl=True, rhs_prefetch_ready=False
@@ -3524,7 +3524,7 @@ def test_mxfp8_tc_gemv_rhs_prefetch_ready_cache_normalization_cpu(
         )
         assert rope_nopdl_t is rope_nopdl_f
         assert len(compiled_specs) == 4
-        assert compiled_specs[3][:2] == ("gemm.blockscaled.mxfp8_tc_gemv_rope", 16)
+        assert compiled_specs[3][:2] == ("gemm.blockscaled.mxfp8_tc_gemv_rope", 17)
 
         rope_pdl_f = compile_mxfp8_tc_gemv_rope(
             0, 1024, 5120, 5120, 8, 1, 4, 16, use_pdl=True, rhs_prefetch_ready=False

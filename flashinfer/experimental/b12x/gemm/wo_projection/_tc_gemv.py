@@ -24,7 +24,6 @@ from b12x._lib.compile_plan import attach_programs
 from b12x._lib.compiler import KernelCompileSpec, compile as b12x_compile, run_compiled
 from b12x._lib.intrinsics.dsmem import ld_dsm_v4_f32
 from b12x._lib.intrinsics.memory import (
-    create_l2_evict_first_policy,
     get_ptr_as_int64,
     ld_global_v4_f32,
     shared_ptr_to_u32,
@@ -49,6 +48,7 @@ from b12x.gemm.blockscaled._mxfp8_tc_gemv import (
     _atomic_add_gpu_u32,
     _e4m3x4_scaled_to_bf16x2x2_sm120,
     _f8_128x4_offset,
+    _gemv_weight_policy,
     _ld_global_cg_v4_f32,
     _load_u8,
     _load_v4_u32,
@@ -426,6 +426,9 @@ class GroupedWoaTCGemvKernel:
             for e in cutlass.range_constexpr(4):
                 acc[mt, e] = Float32(0.0)
 
+        stream_weights, weight_policy = _gemv_weight_policy(
+            self.pair_steps, self.chunks_per_warp, self.max_m_tiles
+        )
         split_chunk_base = Int32(k_split) * self.chunks_per_split
         if cutlass.const_expr(self.use_pdl):
             cute.arch.griddepcontrol_wait()
@@ -446,18 +449,22 @@ class GroupedWoaTCGemvKernel:
                 )
                 use_pipe = pair_steps >= 2
                 if cutlass.const_expr(use_pipe):
-                    cur_pa = _load_weight_v8_u32(wa_base, self.use_pdl)
-                    cur_pb = _load_weight_v8_u32(wb_base, self.use_pdl)
+                    cur_pa = _load_weight_v8_u32(wa_base, self.use_pdl, stream_weights)
+                    cur_pb = _load_weight_v8_u32(wb_base, self.use_pdl, stream_weights)
                     cur_sa_u8 = _load_u8(sa_base, self.use_pdl)
                     cur_sb_u8 = _load_u8(sb_base, self.use_pdl)
                 for pstep in cutlass.range_constexpr(pair_steps):
                     if cutlass.const_expr(use_pipe):
                         if cutlass.const_expr(pstep + 1 < pair_steps):
                             next_pa = _load_weight_v8_u32(
-                                wa_base + Int64((pstep + 1) * 128), self.use_pdl
+                                wa_base + Int64((pstep + 1) * 128),
+                                self.use_pdl,
+                                stream_weights,
                             )
                             next_pb = _load_weight_v8_u32(
-                                wb_base + Int64((pstep + 1) * 128), self.use_pdl
+                                wb_base + Int64((pstep + 1) * 128),
+                                self.use_pdl,
+                                stream_weights,
                             )
                             next_sa_u8 = _load_u8(
                                 sa_base + Int64((pstep + 1) * 512), self.use_pdl
@@ -471,10 +478,10 @@ class GroupedWoaTCGemvKernel:
                         sb = _ue8m0_to_bf16x2_sm120(cur_sb_u8)
                     else:
                         pa_words = _load_weight_v8_u32(
-                            wa_base + Int64(pstep * 128), self.use_pdl
+                            wa_base + Int64(pstep * 128), self.use_pdl, stream_weights
                         )
                         pb_words = _load_weight_v8_u32(
-                            wb_base + Int64(pstep * 128), self.use_pdl
+                            wb_base + Int64(pstep * 128), self.use_pdl, stream_weights
                         )
                         sa = _ue8m0_to_bf16x2_sm120(
                             _load_u8(sa_base + Int64(pstep * 512), self.use_pdl)
@@ -591,11 +598,15 @@ class GroupedWoaTCGemvKernel:
                         w_base,
                         w_base + Int64(row_a) * Int64(self.k) + w_off,
                         self.use_pdl,
+                        weight_policy,
+                        stream_weights,
                     )
                     pb_words = _load_weight_v8_u32_checked(
                         w_base,
                         w_base + Int64(row_b) * Int64(self.k) + w_off,
                         self.use_pdl,
+                        weight_policy,
+                        stream_weights,
                     )
                     sa = _ue8m0_to_bf16x2_sm120(
                         _load_u8(
@@ -684,7 +695,6 @@ class GroupedWoaTCGemvKernel:
                                 a3,
                             )
         if cutlass.const_expr(pair_steps * 2 < self.chunks_per_warp):
-            tail_l2_policy = create_l2_evict_first_policy()
             for step in cutlass.range_constexpr(pair_steps * 2, self.chunks_per_warp):
                 chunk = split_chunk_base + warp * self.chunks_per_warp + step
                 k_col = chunk * Int32(64) + quad * Int32(16)
@@ -695,12 +705,14 @@ class GroupedWoaTCGemvKernel:
                 pa0, pa1, pa2, pa3 = _load_weight_v4_u32(
                     w_base + Int64(row_a) * Int64(self.k) + w_off,
                     self.use_pdl,
-                    tail_l2_policy,
+                    weight_policy,
+                    stream_weights,
                 )
                 pb0, pb1, pb2, pb3 = _load_weight_v4_u32(
                     w_base + Int64(row_b) * Int64(self.k) + w_off,
                     self.use_pdl,
-                    tail_l2_policy,
+                    weight_policy,
+                    stream_weights,
                 )
                 sa = _ue8m0_to_bf16x2_sm120(
                     _load_u8(
@@ -1098,7 +1110,7 @@ def _compile_grouped_woa_tc_gemv_cached(
             Int64(rope_dim),
             current_cuda_stream(),
             compile_spec=KernelCompileSpec.from_key(
-                "gemm.wo_projection.grouped_woa_tc_gemv", 17, key
+                "gemm.wo_projection.grouped_woa_tc_gemv", 18, key
             ),
         )
 

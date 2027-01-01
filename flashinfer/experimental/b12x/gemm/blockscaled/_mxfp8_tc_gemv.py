@@ -21,7 +21,7 @@ import cutlass.cute as cute
 import torch
 from cutlass import BFloat16, Float32, Int32, Int64, Uint8, Uint32, Uint64
 from cutlass._mlir.dialects import llvm
-from cutlass.cutlass_dsl import T, dsl_user_op
+from cutlass.cutlass_dsl import BaseDSL, T, dsl_user_op
 
 from b12x._lib.compile_plan import attach_programs
 from b12x._lib.compiler import KernelCompileSpec, compile as b12x_compile, run_compiled
@@ -29,6 +29,8 @@ from b12x._lib.intrinsics.dsmem import ld_dsm_v4_f32
 from b12x._lib.intrinsics.memory import (
     create_l2_evict_first_policy,
     get_ptr_as_int64,
+    ld_global_nc_noalloc_evict_first_v4_u32,
+    ld_global_nc_noalloc_evict_first_v8_b32,
     ld_global_nc_v4_u32,
     ld_global_v4_u32,
     shared_ptr_to_u32,
@@ -319,14 +321,17 @@ def _ld_global_nc_l2_evict_v4_u32_ro(
 
 
 @dsl_user_op
-def _ld_global_l2_evict_v4_u32(addr: Int64, cache_policy: Uint64, *, loc=None, ip=None):
+def _ld_global_l2_evict_v4_u32(
+    addr: Int64, cache_policy: Uint64, *, no_allocate=False, loc=None, ip=None
+):
+    l1 = "no_allocate" if no_allocate else "evict_first"
     res = llvm.inline_asm(
         llvm.StructType.get_literal([T.i32(), T.i32(), T.i32(), T.i32()]),
         [
             Int64(addr).ir_value(loc=loc, ip=ip),
             Uint64(cache_policy).ir_value(loc=loc, ip=ip),
         ],
-        "ld.global.L1::evict_first.L2::cache_hint.v4.u32 {$0, $1, $2, $3}, [$4], $5;",
+        f"ld.global.L1::{l1}.L2::cache_hint.v4.u32 {{$0, $1, $2, $3}}, [$4], $5;",
         "=r,=r,=r,=r,l,l",
         has_side_effects=True,
         is_align_stack=False,
@@ -347,10 +352,14 @@ def _load_weight_v4_u32(
     addr: Int64,
     coherent: cutlass.Constexpr[bool] = False,
     l2_policy=None,
+    no_allocate: cutlass.Constexpr[bool] = False,
 ):
+    # Preserve coherent loads on the PDL path, including its weight prefetch.
     if cutlass.const_expr(l2_policy is not None):
         if cutlass.const_expr(coherent):
-            return _ld_global_l2_evict_v4_u32(addr, l2_policy)
+            return _ld_global_l2_evict_v4_u32(addr, l2_policy, no_allocate=no_allocate)
+        if cutlass.const_expr(no_allocate):
+            return ld_global_nc_noalloc_evict_first_v4_u32(addr, l2_policy)
         return _ld_global_nc_l2_evict_v4_u32_ro(addr, l2_policy)
     if cutlass.const_expr(coherent):
         return _ld_global_evict_v4_u32(addr)
@@ -358,11 +367,13 @@ def _load_weight_v4_u32(
 
 
 @dsl_user_op
-def _ld_global_evict_v8_u32(addr: Int64, *, loc=None, ip=None):
+def _ld_global_evict_v8_u32(addr: Int64, *, no_allocate=False, loc=None, ip=None):
+    l1 = ".L1::no_allocate" if no_allocate else ""
     res = llvm.inline_asm(
         llvm.StructType.get_literal([T.i32()] * 8),
         [Int64(addr).ir_value(loc=loc, ip=ip)],
-        "ld.global.L2::evict_first.v8.b32 {$0, $1, $2, $3, $4, $5, $6, $7}, [$8];",
+        f"ld.global{l1}.L2::evict_first.v8.b32 "
+        "{$0, $1, $2, $3, $4, $5, $6, $7}, [$8];",
         "=r,=r,=r,=r,=r,=r,=r,=r,l",
         has_side_effects=True,
         is_align_stack=False,
@@ -393,9 +404,37 @@ def _ld_global_nc_evict_v8_u32(addr: Int64, *, loc=None, ip=None):
     )
 
 
+@dsl_user_op
+def _gemv_weight_policy(pair_steps, chunks_per_warp, max_m_tiles, *, loc=None, ip=None):
+    """Resolve the CuTe target and emit at most one policy per GEMV kernel."""
+    stream = BaseDSL._get_dsl().get_arch_enum().major >= 12
+    # Paired loads encode the L2 priority directly. Only a tail, an unpaired
+    # tile, or a runtime alignment fallback can need a 128-bit descriptor.
+    if 2 * pair_steps < chunks_per_warp or (stream and max_m_tiles > 1):
+        return stream, create_l2_evict_first_policy(loc=loc, ip=ip)
+    return stream, None
+
+
+@cute.jit
+def _load_weight_v8_u32(
+    addr: Int64,
+    coherent: cutlass.Constexpr[bool] = False,
+    no_allocate: cutlass.Constexpr[bool] = False,
+):
+    if cutlass.const_expr(coherent):
+        return _ld_global_evict_v8_u32(addr, no_allocate=no_allocate)
+    if cutlass.const_expr(no_allocate):
+        return ld_global_nc_noalloc_evict_first_v8_b32(addr)
+    return _ld_global_nc_evict_v8_u32(addr)
+
+
 @cute.jit
 def _load_weight_v8_u32_checked(
-    w_base: Int64, addr: Int64, coherent: cutlass.Constexpr[bool] = False
+    w_base: Int64,
+    addr: Int64,
+    coherent: cutlass.Constexpr[bool] = False,
+    l2_policy=None,
+    no_allocate: cutlass.Constexpr[bool] = False,
 ):
     p0 = Uint32(0)
     p1 = Uint32(0)
@@ -406,21 +445,21 @@ def _load_weight_v8_u32_checked(
     p6 = Uint32(0)
     p7 = Uint32(0)
     if (w_base & Int64(31)) == Int64(0):
-        if cutlass.const_expr(coherent):
-            p0, p1, p2, p3, p4, p5, p6, p7 = _ld_global_evict_v8_u32(addr)
-        else:
-            p0, p1, p2, p3, p4, p5, p6, p7 = _ld_global_nc_evict_v8_u32(addr)
+        p0, p1, p2, p3, p4, p5, p6, p7 = _load_weight_v8_u32(
+            addr, coherent, no_allocate
+        )
     else:
-        p0, p1, p2, p3 = _load_v4_u32(addr, coherent)
-        p4, p5, p6, p7 = _load_v4_u32(addr + Int64(16), coherent)
+        # PTX limits the direct L2 priority to 256-bit loads. Both aligned
+        # halves need the same policy descriptor as a 128-bit K tail.
+        if cutlass.const_expr(no_allocate):
+            p0, p1, p2, p3 = _load_weight_v4_u32(addr, coherent, l2_policy, True)
+            p4, p5, p6, p7 = _load_weight_v4_u32(
+                addr + Int64(16), coherent, l2_policy, True
+            )
+        else:
+            p0, p1, p2, p3 = _load_v4_u32(addr, coherent)
+            p4, p5, p6, p7 = _load_v4_u32(addr + Int64(16), coherent)
     return (p0, p1, p2, p3, p4, p5, p6, p7)
-
-
-@cute.jit
-def _load_weight_v8_u32(addr: Int64, coherent: cutlass.Constexpr[bool] = False):
-    if cutlass.const_expr(coherent):
-        return _ld_global_evict_v8_u32(addr)
-    return _ld_global_nc_evict_v8_u32(addr)
 
 
 @dsl_user_op
@@ -951,6 +990,9 @@ class MXFP8MultiRowTCGemvKernel:
                 for e in cutlass.range_constexpr(4):
                     acc[nt, mt, e] = Float32(0.0)
 
+        stream_weights, weight_policy = _gemv_weight_policy(
+            self.pair_steps, self.chunks_per_warp, self.max_m_tiles
+        )
         split_chunk_base = Int32(k_split) * self.chunks_per_split
         if cutlass.const_expr(self.n_tiles == 1):
             row_a = cutlass.min(first_n + group, Int32(self.n - 1))
@@ -972,11 +1014,15 @@ class MXFP8MultiRowTCGemvKernel:
                 self.use_pdl and self.rhs_prefetch_ready and pair_steps > 0
             ):
                 if cutlass.const_expr(self.max_m_tiles == 1):
-                    pre_pa = _load_weight_v8_u32(wa_base, True)
-                    pre_pb = _load_weight_v8_u32(wb_base, True)
+                    pre_pa = _load_weight_v8_u32(wa_base, True, stream_weights)
+                    pre_pb = _load_weight_v8_u32(wb_base, True, stream_weights)
                 else:
-                    pre_pa = _load_weight_v8_u32_checked(w_base, wa_base, True)
-                    pre_pb = _load_weight_v8_u32_checked(w_base, wb_base, True)
+                    pre_pa = _load_weight_v8_u32_checked(
+                        w_base, wa_base, True, weight_policy, stream_weights
+                    )
+                    pre_pb = _load_weight_v8_u32_checked(
+                        w_base, wb_base, True, weight_policy, stream_weights
+                    )
                 pre_sa_u8 = _load_u8(sa_base, True)
                 pre_sb_u8 = _load_u8(sb_base, True)
             if cutlass.const_expr(self.use_pdl):
@@ -997,17 +1043,25 @@ class MXFP8MultiRowTCGemvKernel:
                             cur_sa_u8 = pre_sa_u8
                             cur_sb_u8 = pre_sb_u8
                         else:
-                            cur_pa = _load_weight_v8_u32(wa_base, self.use_pdl)
-                            cur_pb = _load_weight_v8_u32(wb_base, self.use_pdl)
+                            cur_pa = _load_weight_v8_u32(
+                                wa_base, self.use_pdl, stream_weights
+                            )
+                            cur_pb = _load_weight_v8_u32(
+                                wb_base, self.use_pdl, stream_weights
+                            )
                             cur_sa_u8 = _load_u8(sa_base, self.use_pdl)
                             cur_sb_u8 = _load_u8(sb_base, self.use_pdl)
                         for pstep in cutlass.range_constexpr(pair_steps):
                             if cutlass.const_expr(pstep + 1 < pair_steps):
                                 next_pa = _load_weight_v8_u32(
-                                    wa_base + Int64((pstep + 1) * 128), self.use_pdl
+                                    wa_base + Int64((pstep + 1) * 128),
+                                    self.use_pdl,
+                                    stream_weights,
                                 )
                                 next_pb = _load_weight_v8_u32(
-                                    wb_base + Int64((pstep + 1) * 128), self.use_pdl
+                                    wb_base + Int64((pstep + 1) * 128),
+                                    self.use_pdl,
+                                    stream_weights,
                                 )
                                 next_sa_u8 = _load_u8(
                                     sa_base + Int64((pstep + 1) * 512), self.use_pdl
@@ -1074,8 +1128,12 @@ class MXFP8MultiRowTCGemvKernel:
                             sa = _ue8m0_to_bf16x2_sm120(pre_sa_u8)
                             sb = _ue8m0_to_bf16x2_sm120(pre_sb_u8)
                         else:
-                            pa_words = _load_weight_v8_u32(wa_base, self.use_pdl)
-                            pb_words = _load_weight_v8_u32(wb_base, self.use_pdl)
+                            pa_words = _load_weight_v8_u32(
+                                wa_base, self.use_pdl, stream_weights
+                            )
+                            pb_words = _load_weight_v8_u32(
+                                wb_base, self.use_pdl, stream_weights
+                            )
                             sa = _ue8m0_to_bf16x2_sm120(_load_u8(sa_base, self.use_pdl))
                             sb = _ue8m0_to_bf16x2_sm120(_load_u8(sb_base, self.use_pdl))
                         for quarter in cutlass.range_constexpr(4):
@@ -1142,11 +1200,15 @@ class MXFP8MultiRowTCGemvKernel:
                                 w_base,
                                 w_base + Int64(row_a) * Int64(self.k) + w_off,
                                 self.use_pdl,
+                                weight_policy,
+                                stream_weights,
                             )
                             pb_words = _load_weight_v8_u32_checked(
                                 w_base,
                                 w_base + Int64(row_b) * Int64(self.k) + w_off,
                                 self.use_pdl,
+                                weight_policy,
+                                stream_weights,
                             )
                             sa = _ue8m0_to_bf16x2_sm120(
                                 _load_u8(
@@ -1213,7 +1275,6 @@ class MXFP8MultiRowTCGemvKernel:
                                     acc[0, mt, 3],
                                 ) = (a0, a1, a2, a3)
             if cutlass.const_expr(pair_steps * 2 < self.chunks_per_warp):
-                tail_l2_policy = create_l2_evict_first_policy()
                 for step in cutlass.range_constexpr(
                     pair_steps * 2, self.chunks_per_warp
                 ):
@@ -1225,12 +1286,14 @@ class MXFP8MultiRowTCGemvKernel:
                     pa0, pa1, pa2, pa3 = _load_weight_v4_u32(
                         w_base + Int64(row_a) * Int64(self.k) + w_off,
                         self.use_pdl,
-                        tail_l2_policy,
+                        weight_policy,
+                        stream_weights,
                     )
                     pb0, pb1, pb2, pb3 = _load_weight_v4_u32(
                         w_base + Int64(row_b) * Int64(self.k) + w_off,
                         self.use_pdl,
-                        tail_l2_policy,
+                        weight_policy,
+                        stream_weights,
                     )
                     sa = _ue8m0_to_bf16x2_sm120(
                         _load_u8(
@@ -1317,7 +1380,6 @@ class MXFP8MultiRowTCGemvKernel:
             row_a1 = cutlass.min(first_n + 16 + group, Int32(self.n - 1))
             row_b1 = cutlass.min(first_n + 16 + group + 8, Int32(self.n - 1))
             x_buf = cute.make_rmem_tensor((self.max_m_tiles, 4), Uint32)
-            nt2_l2_policy = create_l2_evict_first_policy()
             for step in cutlass.range_constexpr(self.chunks_per_warp):
                 chunk = split_chunk_base + warp * self.chunks_per_warp + step
                 k_col = chunk * Int32(64) + quad * Int32(16)
@@ -1327,22 +1389,26 @@ class MXFP8MultiRowTCGemvKernel:
                 pa0, pa1, pa2, pa3 = _load_weight_v4_u32(
                     w_base + Int64(row_a0) * Int64(self.k) + w_off,
                     self.use_pdl,
-                    nt2_l2_policy,
+                    weight_policy,
+                    stream_weights,
                 )
                 pb0, pb1, pb2, pb3 = _load_weight_v4_u32(
                     w_base + Int64(row_b0) * Int64(self.k) + w_off,
                     self.use_pdl,
-                    nt2_l2_policy,
+                    weight_policy,
+                    stream_weights,
                 )
                 pc0, pc1, pc2, pc3 = _load_weight_v4_u32(
                     w_base + Int64(row_a1) * Int64(self.k) + w_off,
                     self.use_pdl,
-                    nt2_l2_policy,
+                    weight_policy,
+                    stream_weights,
                 )
                 pd0, pd1, pd2, pd3 = _load_weight_v4_u32(
                     w_base + Int64(row_b1) * Int64(self.k) + w_off,
                     self.use_pdl,
-                    nt2_l2_policy,
+                    weight_policy,
+                    stream_weights,
                 )
                 sa0 = _ue8m0_to_bf16x2_sm120(
                     _load_u8(
@@ -1809,7 +1875,7 @@ def _compile_mxfp8_tc_gemv_cached(
             Int64(in_features),
             current_cuda_stream(),
             compile_spec=KernelCompileSpec.from_key(
-                "gemm.blockscaled.mxfp8_tc_gemv", 22, key
+                "gemm.blockscaled.mxfp8_tc_gemv", 23, key
             ),
         )
 
@@ -2140,7 +2206,7 @@ def _compile_mxfp8_tc_gemv_rope_cached(
             Int64(in_features),
             current_cuda_stream(),
             compile_spec=KernelCompileSpec.from_key(
-                "gemm.blockscaled.mxfp8_tc_gemv_rope", 16, key
+                "gemm.blockscaled.mxfp8_tc_gemv_rope", 17, key
             ),
         )
 
