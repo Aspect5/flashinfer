@@ -43,6 +43,7 @@ BVT33_M16_W2_SCHEDULES: dict[str, tuple[int, int]] = {
     "4c96r": (4, 96),
 }
 
+BVT33_FEW_MAX_TOKENS = 4
 _BVT33_DEC_MAX_ROUTES = 128
 _BVT33_DEC_RACE_MAX_TOKENS = 16
 _BVT33_WS_RACE_MIN_TOKENS = 512
@@ -132,6 +133,7 @@ class Bvt33Query:
     rate_s_bits_packed: int = _N32K64_DEFAULT_SBITS_PACKED
     use_pdl: bool = True
     dec_w1_pre_expand_x: bool = False
+    joined_half_topk: int = 0
     regime0_max_r: int = 48
     regime1_max_m: int = 1024
     m16_w1_4w_min_m: int | None = None
@@ -263,6 +265,38 @@ def _is_compact_sm_device(device) -> bool:
     return cc == (12, 1) or (0 < sm_count <= 64)
 
 
+def bvt33_joined_decode_mode(
+    tokens: int,
+    *,
+    experts: int,
+    top_k: int,
+    hidden: int,
+    intermediate: int,
+    tiled: bool = False,
+) -> str | None:
+    """Select the prepared pool before expanding logical picks to both atoms.
+
+    Dimensions are per atom. The caller must have a shared HYB N32K64 pool
+    with two equal tables. None keeps the ordinary #1009 binding, including
+    rows 5 through 8. Use the prepared (possibly padded) token count.
+    """
+    if tiled or not 1 <= top_k <= min(8, experts) or 2 * experts > 1024:
+        return None
+    if 1 <= tokens <= BVT33_FEW_MAX_TOKENS:
+        return "few"
+    if (tokens, experts, top_k, hidden, intermediate) == (16, 384, 6, 5120, 1152):
+        return "dispatch16"
+    return None
+
+
+def _joined_direct(query: Bvt33Query) -> bool:
+    """Protect joined FP16 intermediates from grouped MXFP8 candidates."""
+    return bool(query.joined_half_topk) and (
+        query.num_tokens <= BVT33_FEW_MAX_TOKENS
+        or query.num_tokens * query.top_k <= query.regime0_max_r
+    )
+
+
 def _bvt33_default_config(query: Bvt33Query, device) -> Bvt33LaunchConfig:
     """Hardware-derived default launch configuration used when tuning is off."""
     tokens = int(query.num_tokens)
@@ -271,7 +305,9 @@ def _bvt33_default_config(query: Bvt33Query, device) -> Bvt33LaunchConfig:
     is_hyb_n32k64 = query.tile_layout == "hyb_n32k64"
     default_noalloc = bool(is_hyb_n32k64)
     m16_4w_min = int(query.m16_w1_4w_min_m)
-    if tokens <= _BVT33_DEC_RACE_MAX_TOKENS and routed <= (32 if compact else 48):
+    if _joined_direct(query) or (
+        tokens <= _BVT33_DEC_RACE_MAX_TOKENS and routed <= (32 if compact else 48)
+    ):
         if query.tile_layout in ("hyb_4x32", "hyb_n32k64"):
             arm = "dec_n16"
         else:
@@ -314,7 +350,7 @@ def _bvt33_parameter_space(query: Bvt33Query, device) -> ParameterSpace:
     can_dec = (tokens <= 128) and (routed <= _BVT33_DEC_MAX_ROUTES)
     default_noalloc = query.tile_layout == "hyb_n32k64"
 
-    if tokens <= 2 and routed <= 32:
+    if _joined_direct(query) or (tokens <= 2 and routed <= 32):
         arms: tuple[str, ...] = ("dec_n8", "dec_n16")
     elif tokens <= _BVT33_DEC_RACE_MAX_TOKENS and can_dec:
         arms = ("dec_n8", "dec_n16", "m16_8w", "m16_4w")
@@ -381,6 +417,18 @@ def _validate_bvt33_query(query, device) -> None:
         or int(query.intermediate_size) <= 0
     ):
         raise ValueError("BVT33 query dimensions must be positive")
+    if query.joined_half_topk and (
+        query.tile_layout != "hyb_n32k64"
+        or not 1 <= query.joined_half_topk <= 8
+        or query.top_k != 2 * query.joined_half_topk
+        or query.num_tokens > 16
+        or query.num_experts < query.top_k
+        or query.num_experts % 2
+        or query.num_experts > 1024
+    ):
+        raise ValueError(
+            "Joined BVT33 requires two equal HYB tables and at most 16 rows"
+        )
     if not (0 <= int(query.regime0_max_r) <= _BVT33_DEC_MAX_ROUTES):
         raise ValueError(
             f"regime0_max_r must be in [0, {_BVT33_DEC_MAX_ROUTES}]; "
@@ -408,6 +456,8 @@ def _validate_bvt33_config(query, config, device) -> None:
                 f"BVT33 arm {config.arm!r} requires tokens <= 128 and routed <= "
                 f"{_BVT33_DEC_MAX_ROUTES}; got tokens={tokens}, routed={routed}"
             )
+    if _joined_direct(query) and config.arm not in ("auto", "dec_n16"):
+        raise ValueError("Joined BVT33 requires the direct FP16 intermediate")
     if config.arm == "dec_n8" and query.tile_layout != "n16k128":
         raise ValueError(
             "BVT33 arm dec_n8 only decodes tile_layout='n16k128'; "
@@ -436,7 +486,10 @@ def _bvt33_runtime_auto_arm_for_chunk(
     """Resolve the concrete arm that Bvt33Pair8kNativeTPMoE._run_chunk launches for arm=auto."""
     M = int(chunk_tokens)
     R = M * int(query.top_k)
-    if M <= 128 and R <= int(query.regime0_max_r):
+    if M <= 128 and (
+        R <= int(query.regime0_max_r)
+        or (query.joined_half_topk and M <= BVT33_FEW_MAX_TOKENS)
+    ):
         if query.tile_layout in ("hyb_4x32", "hyb_n32k64"):
             return "dec_n16"
         max_n8_r = 32 if compact_sm else 16
@@ -516,9 +569,9 @@ def _bvt33_equivalence_key(
 
 BVT33_TUNING = TuningContract(
     component_id="moe.decode",
-    query_schema_version=1,
+    query_schema_version=2,
     config_schema_version=1,
-    candidate_contract_version=1,
+    candidate_contract_version=2,
     query_fields=frozenset(f.name for f in fields(Bvt33Query)),
     config_fields=frozenset(f.name for f in fields(Bvt33LaunchConfig)),
     encode_query=lambda query: {

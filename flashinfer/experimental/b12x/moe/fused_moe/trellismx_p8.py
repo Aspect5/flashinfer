@@ -3560,6 +3560,7 @@ def plan_p8_execution(
                 ),
                 use_pdl=bool(getattr(spec, "use_pdl", True)),
                 dec_w1_pre_expand_x=bool(getattr(spec, "dec_w1_pre_expand_x", False)),
+                joined_half_topk=int(getattr(spec, "joined_half_topk", 0)),
                 regime0_max_r=int(getattr(spec, "regime0_max_r", 48)),
                 regime1_max_m=int(getattr(spec, "regime1_max_m", 1024)),
                 m16_w1_4w_min_m=int(

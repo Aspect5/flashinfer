@@ -49,14 +49,18 @@ from b12x.moe._shared.p8.bvt33.kernels_decode import (
     M16_W1_4W_BASE_SMEM_U32,
     M16_W1_8W_BASE_SMEM_U32,
     M16_W2_BASE_SMEM_U32,
+    Bvt33DecDraftKernel,
     Bvt33DecW1N8FusedSiluKernel,
     Bvt33DecW1N16FusedSiluKernel,
     Bvt33DecW1N16SplitKKernel,
     Bvt33DecW1SplitKReduceKernel,
     Bvt33DecW2FusedH128Kernel,
+    Bvt33GroupDraftRoutesKernel,
     Bvt33M16W1Fused4WarpKernel,
     Bvt33M16W1Fused8WarpKernel,
     Bvt33M16W2Kernel,
+    _decode_cta_limit,
+    _draft_w2_smem_u32,
     dec_w1_n8_smem_u32,
     dec_w1_n16_smem_u32,
     dec_w2_smem_u32,
@@ -98,12 +102,14 @@ from b12x.moe._shared.p8.bvt33.lut import (
     validate_pair8k_expert_rates,
 )
 from b12x.moe._shared.p8.bvt33.tuning import (
+    BVT33_FEW_MAX_TOKENS,
     BVT33_WS_F32_CHUNK_TOKENS,
     bvt33_chunk_tokens,
+    bvt33_joined_decode_mode,
     bvt33_launch_spec,
 )
 
-BVT33_COMPILE_VERSION = 37
+BVT33_COMPILE_VERSION = 38
 _SM120_MAX_SMEM_BYTES = 99 * 1024
 BVT33_PROGRAM_FACTORY = __name__ + ":compile_bvt33_programs"
 BVT33_MULTI_ATOM_PROGRAM_FACTORY = __name__ + ":compile_bvt33_multi_atom_programs"
@@ -339,6 +345,7 @@ class Bvt33ProgramSpec:
     external_stream_pool: bool = False
     num_atoms: int = 1
     dual_atom_max_m: int = 4
+    joined_half_topk: int = 0
 
 
 @dataclass(frozen=True)
@@ -365,6 +372,9 @@ class Bvt33CompiledPrograms:
     dec_w1_splitk_reduce: Any = None
     dec_w1_n16_reuse: Any = None
     mask_inactive: Any = None
+    group_drafts: Any = None
+    dec_draft_w1: Any = None
+    dec_draft_w2: Any = None
 
     def __post_init__(self):
         # Active CTAs per SM of both W1 programs, by device.
@@ -439,6 +449,7 @@ def _compile_bvt33_bundle(
     ordinal: int = 0,
     route_out_fp16: bool = False,
     external_stream_pool: bool = False,
+    joined_half_topk: int = 0,
 ) -> Bvt33CompiledPrograms:
     dev_idx = int(ordinal)
     with torch.cuda.device(dev_idx):
@@ -842,6 +853,9 @@ def _compile_bvt33_bundle(
                 else ""
             ),
         )
+        reduction_key = (experts, topk, hidden, use_pdl)
+        if joined_half_topk:
+            reduction_key += (joined_half_topk, BVT33_FEW_MAX_TOKENS)
         reduce_topk = _c(
             "reduce_topk",
             Bvt32ReduceTopkKernel(
@@ -849,12 +863,14 @@ def _compile_bvt33_bundle(
                 topk=topk,
                 hidden=hidden,
                 in_is_fp16=True,
+                joined_half_topk=joined_half_topk,
+                joined_few_max_m=BVT33_FEW_MAX_TOKENS,
                 accumulate_output=False,
                 use_pdl=use_pdl,
             ),
             4,
             1,
-            (experts, topk, hidden, use_pdl),
+            reduction_key,
         )
         reduce_topk_accum = _c(
             "reduce_topk_accum",
@@ -863,12 +879,14 @@ def _compile_bvt33_bundle(
                 topk=topk,
                 hidden=hidden,
                 in_is_fp16=True,
+                joined_half_topk=joined_half_topk,
+                joined_few_max_m=BVT33_FEW_MAX_TOKENS,
                 accumulate_output=True,
                 use_pdl=use_pdl,
             ),
             4,
             1,
-            (experts, topk, hidden, use_pdl),
+            reduction_key,
         )
 
         progs = [
@@ -884,6 +902,65 @@ def _compile_bvt33_bundle(
             reduce_topk,
             reduce_topk_accum,
         ]
+        group_drafts = dec_draft_w1 = dec_draft_w2 = None
+        if (
+            external_stream_pool
+            and tile_layout == "hyb_n32k64"
+            and 0 < joined_half_topk <= 8
+            and 3 * topk > 16
+        ):
+            # Keep both projections on the ordinary path if three staged
+            # rows and the codebook cannot reside together.
+            def _draft(w1: bool):
+                return Bvt33DecDraftKernel(
+                    w1=w1,
+                    hidden=hidden,
+                    inter=intermediate,
+                    topk=topk,
+                    gated=gated,
+                    activation=activation,
+                    clamp_scale=clamp_scale,
+                    apply_h128=apply_h128_mid,
+                    pre_expand_x=dec_w1_pre_expand_x,
+                    lut_entries=lut_entries,
+                    per_rate_lut=per_rate_lut,
+                    sign_xor_mode=sign_xor_mode,
+                    rate_s_bits_packed=rate_s_bits_packed,
+                    use_noalloc=use_noalloc,
+                    use_pdl=use_pdl,
+                )
+
+            hyb_ptxas = "--override-directive-values -O2"
+            w1, w2 = _draft(True), _draft(False)
+            if 4 * max(w1.smem_words, w2.smem_words) <= _SM120_MAX_SMEM_BYTES:
+                group_drafts = _c(
+                    "group_drafts",
+                    Bvt33GroupDraftRoutesKernel(
+                        experts=experts, half_topk=joined_half_topk, use_pdl=use_pdl
+                    ),
+                    5,
+                    2,
+                    (experts, joined_half_topk, use_pdl),
+                )
+                dec_draft_w1 = _c(
+                    "dec_draft_w1", w1, 9, 2, w1_n16_key, ptxas_extra=hyb_ptxas
+                )
+                dec_draft_w2 = _c(
+                    "dec_draft_w2",
+                    w2,
+                    9,
+                    2,
+                    (
+                        hidden,
+                        intermediate,
+                        apply_h128_mid,
+                        *codec_key,
+                        use_noalloc,
+                        use_pdl,
+                    ),
+                    ptxas_extra=hyb_ptxas,
+                )
+                progs.extend([group_drafts, dec_draft_w1, dec_draft_w2])
         route_grp_128 = None
         ws_fc1 = None
         ws_fc2 = None
@@ -1036,6 +1113,9 @@ def _compile_bvt33_bundle(
         reduce_topk=reduce_topk,
         reduce_topk_accum=reduce_topk_accum,
         mask_inactive=mask_inactive,
+        group_drafts=group_drafts,
+        dec_draft_w1=dec_draft_w1,
+        dec_draft_w2=dec_draft_w2,
     )
     if dec_w1_n8 is not None:
         progs.append(dec_w1_n8)
@@ -1069,6 +1149,7 @@ def _bvt33_bundle_key(spec: Bvt33ProgramSpec, ordinal: int) -> tuple:
         int(spec.m16_w2_max_regs),
         bool(spec.route_out_fp16),
         bool(spec.external_stream_pool),
+        spec.joined_half_topk,
     )
 
 
@@ -1088,6 +1169,14 @@ def compile_bvt33_programs(
         or (spec.arm in ("ws_fp16", "ws_f32"))
         or (spec.arm == "auto" and int(tokens) > int(spec.regime1_max_m))
     )
+    if spec.joined_half_topk and (
+        not spec.external_stream_pool
+        or spec.tile_layout != "hyb_n32k64"
+        or not 1 <= spec.joined_half_topk <= 8
+        or not 1 <= tokens <= 16
+        or need_prefill
+    ):
+        raise ValueError("Joined BVT33 requires an external HYB pool for decode")
     return _compile_bvt33_bundle(
         spec.experts,
         spec.hidden,
@@ -1111,6 +1200,7 @@ def compile_bvt33_programs(
         ordinal=int(ordinal),
         route_out_fp16=bool(spec.route_out_fp16),
         external_stream_pool=bool(spec.external_stream_pool),
+        joined_half_topk=spec.joined_half_topk,
     )
 
 
@@ -1284,6 +1374,9 @@ class Bvt33Pair8kNativeTPMoE:
     alphabet = "e4m3"
     scale_format = "sfb127-fp16-row"
 
+    max_joined_experts = Bvt32RouteGroupKernel.MAX_EXPERTS
+    joined_decode_mode = staticmethod(bvt33_joined_decode_mode)
+
     def __init__(
         self,
         tensors: Mapping[str, torch.Tensor],
@@ -1312,6 +1405,7 @@ class Bvt33Pair8kNativeTPMoE:
         deterministic_prefill: bool = False,
         route_out_fp16: bool | None = None,
         external_stream_pool: bool = False,
+        joined_half_topk: int = 0,
     ):
         self.layer = int(layer)
         self.tp_rank = int(tp_rank)
@@ -1326,6 +1420,22 @@ class Bvt33Pair8kNativeTPMoE:
         self.hidden = int(hidden)
         self.intermediate = int(intermediate)
         self.topk = int(topk)
+        if "joined_half_topk" in metadata:
+            raise ValueError(
+                "joined_half_topk belongs to the pool binding, not the checkpoint"
+            )
+        if type(joined_half_topk) is not int or joined_half_topk < 0:
+            raise ValueError("joined_half_topk must be a non-negative integer")
+        self.joined_half_topk = joined_half_topk
+        if self.joined_half_topk and (
+            not external_stream_pool
+            or joined_half_topk > 8
+            or self.experts % 2
+            or 2 * self.joined_half_topk != self.topk
+        ):
+            raise ValueError(
+                "Joined reduction requires equal atom tables in an external pool"
+            )
         meta_act = (
             str(metadata["activation"]).strip().lower()
             if "activation" in metadata and str(metadata["activation"]).strip()
@@ -1366,9 +1476,10 @@ class Bvt33Pair8kNativeTPMoE:
                 f"Bvt33Pair8kNativeTPMoE requires finite swiglu_limit >= 0.0; got {self.swiglu_limit}"
             )
         self.clamp_scale = self.swiglu_limit
-        if not (1 <= self.experts <= 512):
+        limit = self.max_joined_experts if self.joined_half_topk else 512
+        if not (1 <= self.experts <= limit):
             raise ValueError(
-                f"Bvt33Pair8kNativeTPMoE requires 1 <= experts <= 512, got {self.experts}"
+                f"Bvt33Pair8kNativeTPMoE requires 1 <= experts <= {limit}, got {self.experts}"
             )
         if not (512 <= self.hidden <= 8192 and self.hidden % 128 == 0):
             raise ValueError(
@@ -1555,6 +1666,8 @@ class Bvt33Pair8kNativeTPMoE:
             if tile_layout is not None
             else metadata.get("tile_layout", "n16k128")
         ).strip()
+        if self.joined_half_topk and self.tile_layout != "hyb_n32k64":
+            raise ValueError("Joined external-pool decode requires hyb_n32k64")
         if self.tile_layout not in TILE_LAYOUTS:
             raise ValueError(
                 f"Unsupported tile_layout={self.tile_layout!r}; expected one of {sorted(TILE_LAYOUTS)}"
@@ -1679,6 +1792,10 @@ class Bvt33Pair8kNativeTPMoE:
 
         # Enforce SM120 99 KiB SMEM ceiling derived from the exact kernel SMEM layouts.
         lut_u32 = self.lut_entries // 2
+        self._dec_w1_wave_ctas = 5
+        self._dec_w2_wave_ctas = _decode_cta_limit(
+            _draft_w2_smem_u32(self.intermediate, self.lut_entries), 4
+        )
         max_smem_bytes = (
             max(
                 dec_w1_n8_smem_u32(self.hidden, self.lut_entries),
@@ -1747,6 +1864,7 @@ class Bvt33Pair8kNativeTPMoE:
             route_out_fp16=self.route_out_fp16,
             deterministic_prefill=self.deterministic_prefill,
             external_stream_pool=self.external_stream_pool,
+            joined_half_topk=self.joined_half_topk,
         )
 
     @property
@@ -1857,6 +1975,7 @@ class Bvt33Pair8kNativeTPMoE:
             self.m16_w2_ctas_per_sm,
             self.m16_w2_max_regs,
             self.regime0_max_r,
+            self.joined_half_topk,
             self.regime1_max_m,
             self.m16_w1_4w_min_m,
             self.route_out_fp16,
@@ -2081,12 +2200,24 @@ class Bvt33Pair8kNativeTPMoE:
                 regime = 1
             elif arm in ("ws_fp16", "ws_f32"):
                 regime = 2
-            elif M <= 128 and R <= self.regime0_max_r:
+            elif M <= 128 and (
+                R <= self.regime0_max_r
+                or (self.joined_half_topk and M <= BVT33_FEW_MAX_TOKENS)
+            ):
                 regime = 0
             elif M <= self.regime1_max_m or per_route_out:
                 regime = 1
             else:
                 regime = 2
+        if self.joined_half_topk:
+            if regime == 2 or M > 16:
+                raise ValueError(
+                    "Joined external-pool reduction requires decode with at most 16 rows"
+                )
+            if regime == 1 and (M <= BVT33_FEW_MAX_TOKENS or R <= self.regime0_max_r):
+                raise ValueError(
+                    "Grouped decode would round the joined intermediate to eight bits"
+                )
         if regime not in (0, 1, 2):
             raise ValueError(f"Invalid Bvt33 regime={regime}; expected 0, 1, or 2")
         if regime == 0 and R > 128:
@@ -2174,7 +2305,19 @@ class Bvt33Pair8kNativeTPMoE:
                 )
 
             p_ids = _ptr(ids_c)
-            if eff_skip_neg:
+            # R <= 16 can select split-K, whose FP32 reduction order differs.
+            # Keep those launches and explicit schedule overrides unchanged.
+            share_drafts = (
+                regime == 0
+                and self.joined_half_topk
+                and 2 <= M <= 3
+                and R > 16
+                and arm != "dec_n8"
+                and force_dec_n_rep == 0
+                and force_dec_split_k == 0
+                and progs.group_drafts is not None
+            )
+            if eff_skip_neg and not share_drafts:
                 mask_prog = progs.mask_inactive
                 if mask_prog is None:
                     ordinal = (
@@ -2187,7 +2330,55 @@ class Bvt33Pair8kNativeTPMoE:
                 mask_prog(p_ids, p_w1o, p_w2o, p_masked, Int32(R), stream)
                 p_ids = p_masked
 
-            if regime == 0:
+            if share_drafts:
+                # Regime 0 leaves the sorted-route array free. One descriptor
+                # per capacity slot is sufficient, including graph padding.
+                p_groups = sptrs["d_sorted_route"]
+                p_act = sptrs["d_act_raw"]
+                p_masked = sptrs["d_masked_ids"]
+                progs.group_drafts(
+                    p_ids,
+                    p_w1o,
+                    p_w2o,
+                    p_masked,
+                    p_groups,
+                    Int32(M * self.joined_half_topk),
+                    Int32(int(eff_skip_neg)),
+                    stream,
+                )
+                p_ids = p_masked
+                progs.dec_draft_w1(
+                    p_w1c,
+                    p_w1o,
+                    p_w1r,
+                    p_w1s,
+                    p_lut,
+                    p_pa,
+                    p_sf,
+                    p_groups,
+                    p_act,
+                    Int32(R),
+                    Int32(1),
+                    stream,
+                )
+                rep_w2 = _pick_n_rep(
+                    self.hidden // 64, R, eff_sms * self._dec_w2_wave_ctas
+                )
+                progs.dec_draft_w2(
+                    p_w2c,
+                    p_w2o,
+                    p_w2r,
+                    p_w2s,
+                    p_lut,
+                    p_act,
+                    p_sf,
+                    p_groups,
+                    p_rt,
+                    Int32(R),
+                    Int32(rep_w2),
+                    stream,
+                )
+            elif regime == 0:
                 p_act = sptrs["d_act_raw"]
                 max_n8_r = 32 if compact_sm else 16
                 use_dec_n8 = (
@@ -2233,10 +2424,10 @@ class Bvt33Pair8kNativeTPMoE:
                             self.tile_layout == "hyb_n32k64"
                             and (self.hidden // 64) >= 8
                         ):
-                            # Fill 1 wave (<= 5 CTAs/SM) to eliminate tail waves!
-                            if gx * R * 4 <= eff_sms * 5:
+                            wave = eff_sms * self._dec_w1_wave_ctas
+                            if gx * R * 4 <= wave:
                                 split_k_w1 = 4
-                            elif gx * R * 2 <= eff_sms * 5:
+                            elif gx * R * 2 <= wave:
                                 split_k_w1 = 2
                             else:
                                 split_k_w1 = 1

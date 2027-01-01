@@ -263,6 +263,7 @@ def _zero_invalid_routes_coalesced(
 
 class Bvt32RouteGroupKernel:
     max_rregcount = 64
+    MAX_EXPERTS = 2 * BVT3_MAX_EXPERTS
 
     def __init__(
         self,
@@ -276,6 +277,18 @@ class Bvt32RouteGroupKernel:
         use_pdl: bool = True,
     ):
         self.experts = int(experts)
+        if not 1 <= self.experts <= self.MAX_EXPERTS:
+            raise ValueError(
+                f"Route grouping requires 1 <= experts <= {self.MAX_EXPERTS}, got {self.experts}"
+            )
+        # Keep the existing 512-entry specialization. Each lane of the final
+        # scan reduces one group of 32 experts, so 1024 fills exactly one warp.
+        self.capacity = (
+            BVT3_MAX_EXPERTS if self.experts <= BVT3_MAX_EXPERTS else self.MAX_EXPERTS
+        )
+        self.scan_lanes = self.capacity // 32
+        self.scan_steps = self.scan_lanes.bit_length() - 1
+        self.scan_mask = (1 << self.scan_lanes) - 1
         self.topk = int(topk)
         self.hidden = int(hidden)
         self.tile_m_shift = int(tile_m_shift)
@@ -332,16 +345,16 @@ class Bvt32RouteGroupKernel:
         R: Int32,
         E: Int32,
     ) -> Int32:
-        s_cnt = s_wcnt2 + Uint32(4 * 512 * 4)
-        s_off = s_cnt + Uint32(512 * 4)
-        s_toff_hi = s_off + Uint32(512 * 4)
-        s_toff_lo = s_toff_hi + Uint32(512 * 4)
-        s_wsum_r = s_toff_lo + Uint32(512 * 4)
-        s_wsum_th = s_wsum_r + Uint32(16 * 4)
-        s_wsum_tl = s_wsum_th + Uint32(16 * 4)
+        s_cnt = s_wcnt2 + Uint32(4 * self.capacity * 4)
+        s_off = s_cnt + Uint32(self.capacity * 4)
+        s_toff_hi = s_off + Uint32(self.capacity * 4)
+        s_toff_lo = s_toff_hi + Uint32(self.capacity * 4)
+        s_wsum_r = s_toff_lo + Uint32(self.capacity * 4)
+        s_wsum_th = s_wsum_r + Uint32(self.scan_lanes * 4)
+        s_wsum_tl = s_wsum_th + Uint32(self.scan_lanes * 4)
         tile_m = Int32(1 << self.tile_m_shift)
 
-        for i in cutlass.range_constexpr(8):
+        for i in cutlass.range_constexpr(4 * self.capacity // 256):
             idx = tid + Int32(i * 256)
             b3_st_shared_u32(s_wcnt2 + Uint32(idx << Int32(2)), Uint32(0))
         if tid == Int32(0):
@@ -366,18 +379,22 @@ class Bvt32RouteGroupKernel:
             eid = b3_ld_nc_i32(tids_i64 + Int64(r) * Int64(4))
             if eid >= Int32(0) and eid < E:
                 b3_atomic_add_shared_u32(
-                    s_wcnt2 + Uint32(((w_pair * Int32(512) + eid) << Int32(2))), w_inc
+                    s_wcnt2
+                    + Uint32(((w_pair * Int32(self.capacity) + eid) << Int32(2))),
+                    w_inc,
                 )
             r = r + Int32(32)
         cute.arch.sync_threads()
 
         # Cross-warp exclusive prefix sum per expert
-        for p in cutlass.range_constexpr(2):
+        for p in cutlass.range_constexpr(self.capacity // 256):
             e = Int32(p * 256) + tid
             if e < E:
                 acc = Int32(0)
                 for wp in cutlass.range_constexpr(4):
-                    addr = s_wcnt2 + Uint32(((Int32(wp * 512) + e) << Int32(2)))
+                    addr = s_wcnt2 + Uint32(
+                        ((Int32(wp * self.capacity) + e) << Int32(2))
+                    )
                     packed = b3_ld_shared_u32(addr)
                     c_lo = Int32(packed & Uint32(0xFFFF))
                     c_hi = Int32(packed >> Uint32(16))
@@ -393,7 +410,7 @@ class Bvt32RouteGroupKernel:
 
         # LPT (Longest-Processing-Time-First): read rates ONCE and bucket rate >= 5 (R300/R400_DUAL2) FIRST!
         rates_i64 = Int64(expert_rates_ptr.toint())
-        for p in cutlass.range_constexpr(2):
+        for p in cutlass.range_constexpr(self.capacity // 256):
             e = Int32(p * 256) + tid
             c = b3_ld_shared_i32(s_cnt + Uint32(e << Int32(2))) if e < E else Int32(0)
             t = (
@@ -401,9 +418,14 @@ class Bvt32RouteGroupKernel:
                 if c > Int32(0)
                 else Int32(0)
             )
+            # Boolean expressions in the DSL can evaluate both operands.
+            # Keep extra lanes inside the allocation for either table size.
+            rate_e = e
+            if cutlass.const_expr(self.experts < self.capacity):
+                rate_e = e if e < E else Int32(0)
             is_hi_i = (
                 Int32(1)
-                if (e < E and Int32(b3_ld_nc_u8(rates_i64 + Int64(e))) >= Int32(5))
+                if (e < E and Int32(b3_ld_nc_u8(rates_i64 + Int64(rate_e))) >= Int32(5))
                 else Int32(0)
             )
             if e < E:
@@ -439,15 +461,15 @@ class Bvt32RouteGroupKernel:
                 )
         cute.arch.sync_threads()
 
-        if tid < Int32(16):
+        if tid < Int32(self.scan_lanes):
             wr = b3_ld_shared_i32(s_wsum_r + Uint32(tid << Int32(2)))
             wth = b3_ld_shared_i32(s_wsum_th + Uint32(tid << Int32(2)))
             wtl = b3_ld_shared_i32(s_wsum_tl + Uint32(tid << Int32(2)))
-            for sh in cutlass.range_constexpr(4):
+            for sh in cutlass.range_constexpr(self.scan_steps):
                 off = 1 << sh
-                nr = b3_shfl_up_i32(wr, off, 0x0000FFFF)
-                nth = b3_shfl_up_i32(wth, off, 0x0000FFFF)
-                ntl = b3_shfl_up_i32(wtl, off, 0x0000FFFF)
+                nr = b3_shfl_up_i32(wr, off, self.scan_mask)
+                nth = b3_shfl_up_i32(wth, off, self.scan_mask)
+                ntl = b3_shfl_up_i32(wtl, off, self.scan_mask)
                 if tid >= Int32(off):
                     wr = wr + nr
                     wth = wth + nth
@@ -455,17 +477,17 @@ class Bvt32RouteGroupKernel:
             b3_st_shared_i32(s_wsum_r + Uint32(tid << Int32(2)), wr)
             b3_st_shared_i32(s_wsum_th + Uint32(tid << Int32(2)), wth)
             b3_st_shared_i32(s_wsum_tl + Uint32(tid << Int32(2)), wtl)
-            if tid == Int32(15):
+            if tid == Int32(self.scan_lanes - 1):
                 b3_st_global_i32(Int64(d_meta_ptr.toint()), wth + wtl)
         cute.arch.sync_threads()
 
-        total_valid = b3_ld_shared_i32(s_wsum_r + Uint32(15 * 4))
+        total_valid = b3_ld_shared_i32(s_wsum_r + Uint32((self.scan_lanes - 1) * 4))
         if total_valid > Int32(0):
-            total_hi = b3_ld_shared_i32(s_wsum_th + Uint32(15 * 4))
+            total_hi = b3_ld_shared_i32(s_wsum_th + Uint32((self.scan_lanes - 1) * 4))
             teid_i64 = Int64(d_tile_eid_ptr.toint())
             toff_i64 = Int64(d_tile_off_ptr.toint())
             tcnt_i64 = Int64(d_tile_cnt_ptr.toint())
-            for p in cutlass.range_constexpr(2):
+            for p in cutlass.range_constexpr(self.capacity // 256):
                 e = Int32(p * 256) + tid
                 if e < E:
                     wg = e >> Int32(5)
@@ -523,7 +545,8 @@ class Bvt32RouteGroupKernel:
                 eid = b3_ld_nc_i32(tids_i64 + Int64(r) * Int64(4))
                 if eid >= Int32(0) and eid < E:
                     old = b3_atomic_add_shared_u32(
-                        s_wcnt2 + Uint32(((w_pair * Int32(512) + eid) << Int32(2))),
+                        s_wcnt2
+                        + Uint32(((w_pair * Int32(self.capacity) + eid) << Int32(2))),
                         w_inc,
                     )
                     rel = (
@@ -554,8 +577,10 @@ class Bvt32RouteGroupKernel:
     ):
         if cutlass.const_expr(self.use_pdl):
             cute.arch.griddepcontrol_wait()
-        # SMEM: s_wcnt2[4*512]=2048 u32, s_cnt[512], s_off[512], s_toff_hi[512], s_toff_lo[512], s_wsum_{r,th,tl}[16 each]
-        smem = cute.arch.alloc_smem(Uint32, 4 * 512 + 4 * 512 + 48, alignment=16)
+        # Four warp pairs of packed counts, four per-expert arrays, three scans.
+        smem = cute.arch.alloc_smem(
+            Uint32, 8 * self.capacity + 3 * self.scan_lanes, alignment=16
+        )
         s_wcnt2 = shared_ptr_to_u32(smem)
 
         tidx, _, _ = cute.arch.thread_idx()
@@ -3574,6 +3599,13 @@ class Bvt32M16W2Kernel:
 
 
 class Bvt32ReduceTopkKernel:
+    """Reduce FP16 route planes, preserving the caller's BF16 store boundaries.
+
+    Joined few-row decode models two independently rounded ranks (FEWFIX).
+    Above that cutoff the joined table models two sequential #1009 invocations.
+    The row count is a launch argument so one prepared program handles both.
+    """
+
     max_rregcount = 48
 
     def __init__(
@@ -3584,6 +3616,8 @@ class Bvt32ReduceTopkKernel:
         hidden: int = 5120,
         in_is_fp16: bool = True,
         accumulate_output: bool = False,
+        joined_half_topk: int = 0,
+        joined_few_max_m: int = 4,
         use_pdl: bool = True,
     ):
         self.experts = int(experts)
@@ -3591,6 +3625,22 @@ class Bvt32ReduceTopkKernel:
         self.hidden = int(hidden)
         self.in_is_fp16 = bool(in_is_fp16)
         self.accumulate_output = bool(accumulate_output)
+        if (
+            type(joined_half_topk) is not int
+            or joined_half_topk < 0
+            or (
+                joined_half_topk
+                and (
+                    2 * joined_half_topk != self.topk
+                    or self.experts % 2
+                    or self.topk > self.experts
+                    or not self.in_is_fp16
+                )
+            )
+        ):
+            raise ValueError("Joined FP16 reduction requires two equal route groups")
+        self.joined_half_topk = joined_half_topk
+        self.joined_few_max_m = int(joined_few_max_m)
         self.use_pdl = bool(use_pdl)
 
     @cute.jit
@@ -3634,7 +3684,32 @@ class Bvt32ReduceTopkKernel:
             tids_i64 = Int64(topk_ids_ptr.toint())
             twts_i64 = Int64(topk_weights_ptr.toint())
             rin_i64 = Int64(routes_in_ptr.toint())
+            y_addr = Int64(y_bf16_ptr.toint()) + (
+                Int64(tok) * Int64(self.hidden) + Int64(col)
+            ) * Int64(2)
+            left0 = Uint32(0)
+            left1 = Uint32(0)
+            if cutlass.const_expr(self.joined_half_topk and self.accumulate_output):
+                prev0, prev1 = b3_ld_cs_v2_u32(y_addr)
             for k in cutlass.range_constexpr(self.topk):
+                if cutlass.const_expr(
+                    self.joined_half_topk > 0 and k == self.joined_half_topk
+                ):
+                    if cutlass.const_expr(self.accumulate_output):
+                        if m_tokens > Int32(self.joined_few_max_m):
+                            # #1009 adds the incoming output in the first call.
+                            t0, t1 = b3_unpack_bf16x2_to_f32x2(prev0)
+                            t2, t3 = b3_unpack_bf16x2_to_f32x2(prev1)
+                            s0 = s0 + t0
+                            s1 = s1 + t1
+                            s2 = s2 + t2
+                            s3 = s3 + t3
+                    left0 = b3_pack_f32x2_to_bf16x2(s0, s1)
+                    left1 = b3_pack_f32x2_to_bf16x2(s2, s3)
+                    s0 = Float32(0.0)
+                    s1 = Float32(0.0)
+                    s2 = Float32(0.0)
+                    s3 = Float32(0.0)
                 r_idx = tok * Int32(self.topk) + Int32(k)
                 eid = b3_ld_nc_i32(tids_i64 + Int64(r_idx) * Int64(4))
                 if eid >= Int32(0) and eid < Int32(self.experts):
@@ -3657,10 +3732,29 @@ class Bvt32ReduceTopkKernel:
                     s1 = s1 + v1 * w
                     s2 = s2 + v2 * w
                     s3 = s3 + v3 * w
-            y_addr = Int64(y_bf16_ptr.toint()) + (
-                Int64(tok) * Int64(self.hidden) + Int64(col)
-            ) * Int64(2)
-            if cutlass.const_expr(self.accumulate_output):
+            if cutlass.const_expr(self.joined_half_topk > 0):
+                if m_tokens <= Int32(self.joined_few_max_m):
+                    # FEWFIX rounds each rank, widens both, then sums in FP32.
+                    right0 = b3_pack_f32x2_to_bf16x2(s0, s1)
+                    right1 = b3_pack_f32x2_to_bf16x2(s2, s3)
+                    s0, s1 = b3_unpack_bf16x2_to_f32x2(right0)
+                    s2, s3 = b3_unpack_bf16x2_to_f32x2(right1)
+                a0, a1 = b3_unpack_bf16x2_to_f32x2(left0)
+                a2, a3 = b3_unpack_bf16x2_to_f32x2(left1)
+                s0 = s0 + a0
+                s1 = s1 + a1
+                s2 = s2 + a2
+                s3 = s3 + a3
+                if cutlass.const_expr(self.accumulate_output):
+                    if m_tokens <= Int32(self.joined_few_max_m):
+                        # The hit pass is already in BF16. Add it just once.
+                        t0, t1 = b3_unpack_bf16x2_to_f32x2(prev0)
+                        t2, t3 = b3_unpack_bf16x2_to_f32x2(prev1)
+                        s0 = s0 + t0
+                        s1 = s1 + t1
+                        s2 = s2 + t2
+                        s3 = s3 + t3
+            elif cutlass.const_expr(self.accumulate_output):
                 yu0, yu1 = b3_ld_cs_v2_u32(y_addr)
                 e0, e1 = b3_unpack_bf16x2_to_f32x2(yu0)
                 e2, e3 = b3_unpack_bf16x2_to_f32x2(yu1)

@@ -2218,21 +2218,17 @@ def bvt33_unpack_n32k64_qmma_ni(
 
 
 @cute.jit
-def bvt33_dot_n32k64_h2x4_ni(
+def bvt33_gather_n32k64_ni(
     sl,
     s_lut: Uint32,
-    x0: Uint32,
-    x1: Uint32,
-    x2: Uint32,
-    x3: Uint32,
     ni: cutlass.Constexpr[int],
     rate: cutlass.Constexpr[int],
     base_bit: cutlass.Constexpr[int] = 0,
     lut_entries: cutlass.Constexpr[int] = 4096,
     sign_xor_mode: cutlass.Constexpr[str] = "hash_msb_d2",
     rate_s_bits_packed: cutlass.Constexpr[int] = N32K64_DEFAULT_SBITS_PACKED,
-) -> Float32:
-    """Decode row ni (0..3) from N32K64 slice and compute native half2x4 FMA dot -> FP32."""
+):
+    """Decode four E4M3 pairs once for all rows sharing this expert."""
     win_bits = n32k64_win_bits(int(rate), int(rate_s_bits_packed))
     win_mask = (1 << win_bits) - 1
     p0_idx = int(ni) * 4
@@ -2257,4 +2253,26 @@ def bvt33_dot_n32k64_h2x4_ni(
         p1 = b33_hyb_d2_decode_u16(w1, s_lut, win_mask, sr, lb)
         p2 = b33_hyb_d2_decode_u16(w2, s_lut, win_mask, sr, lb)
         p3 = b33_hyb_d2_decode_u16(w3, s_lut, win_mask, sr, lb)
+    return p0, p1, p2, p3
+
+
+@cute.jit
+def bvt33_dot_n32k64_h2x4_ni(
+    sl,
+    s_lut: Uint32,
+    x0: Uint32,
+    x1: Uint32,
+    x2: Uint32,
+    x3: Uint32,
+    ni: cutlass.Constexpr[int],
+    rate: cutlass.Constexpr[int],
+    base_bit: cutlass.Constexpr[int] = 0,
+    lut_entries: cutlass.Constexpr[int] = 4096,
+    sign_xor_mode: cutlass.Constexpr[str] = "hash_msb_d2",
+    rate_s_bits_packed: cutlass.Constexpr[int] = N32K64_DEFAULT_SBITS_PACKED,
+) -> Float32:
+    """Decode row ni (0..3) from N32K64 slice and compute native half2x4 FMA dot -> FP32."""
+    p0, p1, p2, p3 = bvt33_gather_n32k64_ni(
+        sl, s_lut, ni, rate, base_bit, lut_entries, sign_xor_mode, rate_s_bits_packed
+    )
     return b33_e4m3x2x4_dot_h2x4_f32(p0, p1, p2, p3, x0, x1, x2, x3)
