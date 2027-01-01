@@ -9,7 +9,7 @@ import b12x._lib.dense_gemm.kernel as _module__lib_dense_gemm_kernel
 import b12x._lib.dense_gemm.policy as _module__lib_dense_gemm_policy
 
 
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 
 from b12x.preparation._efficiency import (
     AutotuneEffort,
@@ -123,6 +123,41 @@ class DenseGemmConfig:
     prefill_variant: str | None = None
 
 
+# Logical M8 x N16 becomes an m16n8 MMA with weights in operand A.
+MXFP6_GEMV = DenseGemmConfig(
+    backend="cutedsl",
+    tile_m=8,
+    tile_n=16,
+    tile_k=128,
+    load_path="ldg",
+    swap_ab=True,
+    split_k_slices=None,
+    large_m_unroll=None,
+    target_occupancy=None,
+    evict_first=True,
+)
+
+
+def _mxfp6_gemv_eligible(query: DenseGemmQuery, device) -> bool:
+    return (
+        query.recipe == "w6a8_e2m3"
+        and query.entry_point == "gemm.mm"
+        and query.weight_storage == "packed"
+        and query.output_dtype == "bfloat16"
+        and query.output_mode == "provided"
+        and query.alpha_mode == "unit"
+        and query.workspace_form == "owned"
+        and not query.overrides
+        and not query.rhs_prefetch_ready
+        and 1 <= query.max_rows <= MXFP6_GEMV.tile_m
+        and query.out_features % MXFP6_GEMV.tile_n == 0
+        and query.in_features % MXFP6_GEMV.tile_k == 0
+        and 1 <= query.batch <= 65535
+        and _module__lib_dense_gemm_config._extract_device_capability_and_sms(device)[0]
+        == (12, 0)
+    )
+
+
 def validate_query(query):
     if query.recipe not in RECIPES:
         raise ValueError("unknown dense GEMM recipe")
@@ -223,6 +258,11 @@ def operand_options(query):
         block_fp8=recipe == "block_fp8",
         sfb_k_replicated=query.sfb_k_replicated,
     )
+
+
+def _grouped_scale_layout(rows, k, vec, batch):
+    rb, kb = (rows + 127) // 128, (k // vec + 3) // 4
+    return (32, 4, rb, 4, kb, batch), (16, 4, kb * 512, 1, 512, rb * kb * 512)
 
 
 def query_from_call(lhs, rhs, out=None, *, entry_point, options):
@@ -353,9 +393,7 @@ def query_from_call(lhs, rhs, out=None, *, entry_point, options):
             shape = (rows // 128 if weight else rows, k // 128)
             strides = (shape[1], 1)
         else:
-            row_blocks, k_blocks = (rows + 127) // 128, (k // vec + 3) // 4
-            shape = (32, 4, row_blocks, 4, k_blocks, batch)
-            strides = (16, 4, k_blocks * 512, 1, 512, row_blocks * k_blocks * 512)
+            shape, strides = _grouped_scale_layout(rows, k, vec, batch)
         if (
             tuple(scales.shape) != shape
             or scales.stride() != strides
@@ -788,6 +826,14 @@ def _use_sm121_prefill_128x256_default(query: DenseGemmQuery, device) -> bool:
 def validate_config(query, config, device):
     if not isinstance(config, DenseGemmConfig):
         raise ValueError("dense GEMM requires a typed launch config")
+    if config.load_path == MXFP6_GEMV.load_path:
+        if not _mxfp6_gemv_eligible(query, device) or any(
+            type(getattr(config, name)) is not type(value)
+            or getattr(config, name) != value
+            for name, value in asdict(MXFP6_GEMV).items()
+        ):
+            raise ValueError("invalid packed W6A8 GEMV configuration")
+        return
     for name, values in knob_values(query).items():
         value = getattr(config, name)
         if not any(
@@ -1079,6 +1125,8 @@ def validate_config(query, config, device):
 
 
 def default_config(query, device):
+    if _mxfp6_gemv_eligible(query, device):
+        return MXFP6_GEMV
     if _sm121_prefill_128x256_streamk_default(query, device):
         return DenseGemmConfig(
             backend="cutedsl",
@@ -1196,6 +1244,19 @@ def _is_single_m_tile_unswapped_tma(
 
 def _parameters(query, device):
     values = knob_values(query)
+    knobs = TUNING.knobs
+    gemv = _mxfp6_gemv_eligible(query, device)
+    if gemv:
+        # Select the load path first. Only the TMA kernel has tunable
+        # parameters, so GEMV adds exactly one point to the dense search.
+        path = next(k for k in knobs if k.name == "load_path")
+        values["load_path"] = (MXFP6_GEMV.load_path, *values["load_path"])
+        dense = FrozenMapping({"load_path": "tma"})
+        knobs = (path,) + tuple(
+            replace(k, when=dense, otherwise=getattr(MXFP6_GEMV, k.name))
+            for k in knobs
+            if k is not path
+        )
     mapping = {
         "load_path": "load_path",
         "swap_ab": "swap_ab",
@@ -1363,6 +1424,8 @@ def _parameters(query, device):
         )
 
     def dependent_loads(p):
+        if p["load_path"] == MXFP6_GEMV.load_path:
+            return gemv
         return (
             not p["programmatic_serialization"]
             or (
@@ -1530,7 +1593,7 @@ def _parameters(query, device):
         if compact_mxfp8_search(default_payload):
             base_eff = (*base_eff, compact_mxfp8_search)
     return ParameterSpace.create(
-        TUNING.knobs,
+        knobs,
         values=values,
         autotune_effort=query.autotune_effort,
         predicates=preds,
@@ -1558,10 +1621,12 @@ TUNING = TuningContract(
     default_config=default_config,
     validate_query=_validate_query,
     validate_config=validate_config,
-    candidate_contract_version=58,
+    candidate_contract_version=59,
     knobs=(
         Knob(name="backend", values=("cutedsl",), binding=ParameterBinding.COMPILE),
-        Knob(name="tile_m", values=(16, 32, 64, 128), binding=ParameterBinding.COMPILE),
+        Knob(
+            name="tile_m", values=(8, 16, 32, 64, 128), binding=ParameterBinding.COMPILE
+        ),
         Knob(
             name="tile_n",
             values=(16, 32, 64, 128, 256),
@@ -1574,7 +1639,7 @@ TUNING = TuningContract(
         ),
         Knob(
             name="load_path",
-            values=("tma", "cpasync"),
+            values=("tma", "cpasync", "ldg"),
             binding=ParameterBinding.COMPILE,
         ),
         Knob(name="swap_ab", values=(False, True), binding=ParameterBinding.COMPILE),

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import b12x._lib.dense_gemm.buffers as _module__lib_dense_gemm_buffers
-
-
 from dataclasses import dataclass
 
 import torch
 
+import b12x._lib.dense_gemm.buffers as _module__lib_dense_gemm_buffers
 from b12x._lib.compile_pool import CompileJob
 from b12x._lib.scratch import ScratchBufferSpec
 from b12x._lib.utils.device import cuda_stream_to_int
@@ -21,7 +19,15 @@ from b12x.preparation import (
     current_prepared_state,
 )
 from b12x.preparation.types import plan_from_handle, require_prepared
-from ._tuning import DenseGemmQuery, TUNING, launch_options, operand_options
+
+from ._tuning import (
+    MXFP6_GEMV,
+    TUNING,
+    DenseGemmQuery,
+    _grouped_scale_layout,
+    launch_options,
+    operand_options,
+)
 
 
 def _metadata_operands(query):
@@ -51,11 +57,10 @@ def _metadata_operands(query):
                 dtype=dtype,
                 device="meta",
             )
-        rb = (rows + 127) // 128
-        kb = (query.in_features // options["sf_vec_size"] + 3) // 4
         return torch.empty_strided(
-            (32, 4, rb, 4, kb, query.batch),
-            (16, 4, kb * 512, 1, 512, rb * kb * 512),
+            *_grouped_scale_layout(
+                rows, query.in_features, options["sf_vec_size"], query.batch
+            ),
             dtype=dtype,
             device="meta",
         )
@@ -206,6 +211,46 @@ class _PreparedDense:
         )
 
 
+@dataclass(frozen=True)
+class _PreparedMXFP6Gemv:
+    query: DenseGemmQuery
+    device: torch.device
+    program: object
+
+    @property
+    def __b12x_dependencies__(self):
+        return (self.program,)
+
+    def run(self, a, sfa, b, sfb, alpha, out, workspace, output_dtype, stream):
+        from b12x._lib.dense_gemm.preparation import _require_dense_value
+
+        q = self.query
+        m, n, k, batch = a.shape[0], q.out_features, q.in_features, q.batch
+        if m > q.max_rows or out is None or output_dtype != torch.bfloat16:
+            raise ValueError(
+                "W6A8 GEMV requires a provided BF16 output within capacity"
+            )
+        if alpha is not None or workspace is not None:
+            raise ValueError("W6A8 GEMV requires unit alpha and no caller workspace")
+        _require_dense_value(a, (m, k, batch), torch.float8_e4m3fn, self.device, "A")
+        _require_dense_value(b, (n, 3 * k // 4, batch), torch.uint8, self.device, "B")
+        _require_dense_value(out, (m, n, batch), torch.bfloat16, self.device, "C")
+        if m == 0:
+            return out
+        for scale, rows in ((sfa, m), (sfb, n)):
+            shape, strides = _grouped_scale_layout(rows, k, 32, batch)
+            # The custom-op boundary aliases UE8M0 as uint8.
+            if (
+                scale.dtype not in (torch.float8_e8m0fnu, torch.uint8)
+                or scale.device != self.device
+                or scale.shape != shape
+                or scale.stride() != strides
+                or scale.data_ptr() % 4
+            ):
+                raise ValueError("W6A8 GEMV requires aligned grouped UE8M0 scales")
+        return self.program(a, sfa, b, sfb, out, cuda_stream_to_int(stream))
+
+
 def plan(query: DenseGemmQuery, *, invocation=FrozenMapping(), override=None):
     if not isinstance(query, DenseGemmQuery):
         raise TypeError("query must be DenseGemmQuery")
@@ -220,7 +265,28 @@ def plan(query: DenseGemmQuery, *, invocation=FrozenMapping(), override=None):
             lowered[key] = _configured_lowering(query, config, device)
         return lowered[key]
 
+    def compile_jobs(config, device):
+        if config == MXFP6_GEMV:
+            return (
+                CompileJob.create(
+                    "b12x.gemm._mxfp6_tc_gemv:compile_mxfp6_gemv",
+                    CompileJob.DEVICE_ORDINAL,
+                    query.out_features,
+                    query.in_features,
+                    query.batch,
+                ),
+            )
+        return (
+            CompileJob.create(
+                "b12x._lib.dense_gemm.preparation:_compile_dense_lowering",
+                lower(config, device).to_dict(),
+                CompileJob.DEVICE_ORDINAL,
+            ),
+        )
+
     def memory(config, device):
+        if config == MXFP6_GEMV:
+            return MemoryRequirements()
         p = lower(config, device)
         needed = _split_k_elements(
             p, allow_streamk_scratch=(query.workspace_form == "provided")
@@ -270,8 +336,18 @@ def plan(query: DenseGemmQuery, *, invocation=FrozenMapping(), override=None):
     def materialize(selection, device):
         from b12x._lib.dense_gemm.preparation import _materialize_dense
 
-        p = lower(selection.config, device)
         resolved_device = torch.device("cuda", device.ordinal)
+        if selection.config == MXFP6_GEMV:
+            from b12x._lib.compile_plan import load_programs
+
+            from ._mxfp6_tc_gemv import compile_mxfp6_gemv
+
+            program = compile_mxfp6_gemv(
+                device.ordinal, query.out_features, query.in_features, query.batch
+            )
+            load_programs(program)
+            return _PreparedMXFP6Gemv(query, resolved_device, program)
+        p = lower(selection.config, device)
         core = _materialize_dense(p, resolved_device)
         workspace = None
         if query.workspace_form == "owned":
@@ -297,13 +373,7 @@ def plan(query: DenseGemmQuery, *, invocation=FrozenMapping(), override=None):
         invocation=invocation,
         override=override,
         shared=True,
-        _compile_jobs=lambda config, device: (
-            CompileJob.create(
-                "b12x._lib.dense_gemm.preparation:_compile_dense_lowering",
-                lower(config, device).to_dict(),
-                CompileJob.DEVICE_ORDINAL,
-            ),
-        ),
+        _compile_jobs=compile_jobs,
         _memory_requirements=memory,
         _materialize=materialize,
     )
